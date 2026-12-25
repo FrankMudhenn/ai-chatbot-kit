@@ -1,0 +1,31 @@
+# systemd-Dienst für den Server. Installation (als root):
+#   cp sprachassistent.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now sprachassistent
+# Erwartet den Server unter /opt/sprachassistent/server mit .venv, models/ und .env,
+# Eigentümer ist der Systembenutzer "sprachassistent".
+[Unit]
+Description=Sprachassistent (Server fuer das ESP32-Geraet)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sprachassistent
+Group=sprachassistent
+WorkingDirectory=/opt/sprachassistent/server
+EnvironmentFile=/opt/sprachassistent/server/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=HF_HOME=/opt/sprachassistent/server/models/hf
+ExecStart=/opt/sprachassistent/server/.venv/bin/python app.py
+Restart=on-failure
+RestartSec=5
+
+# Einschränkungen: schreiben darf der Dienst nur in sein Verzeichnis (usage.json, memory.json)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/opt/sprachassistent/server
+
+[Install]
+WantedBy=multi-user.target
