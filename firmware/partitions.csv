@@ -1,0 +1,7 @@
+# Name,   Type, SubType, Offset,   Size
+# nvs an derselben Stelle wie in der bisherigen Standardtabelle, damit WLAN-Daten und Lautstärke erhalten bleiben
+nvs,      data, nvs,     0x9000,   0x6000
+phy_init, data, phy,     0xf000,   0x1000
+factory,  app,  factory, 0x10000,  6M
+# Modelle von ESP-SR (Aktivierungswort), werden beim Flashen mitgeschrieben
+model,    data, spiffs,  ,         4M

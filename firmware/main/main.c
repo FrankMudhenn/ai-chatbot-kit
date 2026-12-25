@@ -1,7 +1,7 @@
 // Sprachassistent (Etappe 5: Anzeige).
 // BOOT halten und sprechen, loslassen: Der Server erkennt die Frage, fragt Claude
 // und schickt die gesprochene Antwort zurück. BOOT während der Antwort unterbricht sie.
-// UP oder DOWN halten: sprechen (BOOT geht auch). UP/DOWN kurz tippen: Lautstärke.
+// "Computer" sagen oder UP/DOWN halten: sprechen (BOOT geht auch). UP/DOWN kurz tippen: Lautstärke.
 // Der Bildschirm zeigt Zustand, Pegel, Frage und Antwort (ui.c).
 
 #include <math.h>
@@ -23,6 +23,7 @@
 #include "net.h"
 #include "nvs.h"
 #include "ui.h"
+#include "wake.h"
 #include "wifi.h"
 
 static const char *TAG = "assistent";
@@ -51,6 +52,8 @@ static volatile int s_rec_frames;
 static volatile bool s_server_done;         // audio_end vom Server erhalten
 static StreamBufferHandle_t s_rx_audio;
 static QueueHandle_t s_ui_q;                // Zustandswechsel für die Anzeige
+static volatile bool s_cancel_requested;    // Aufnahme verwerfen (nach dem Aktivierungswort nichts gesagt)
+static volatile bool s_beep_requested;      // kurzer Ton als Zeichen "ich höre"
 static volatile bool s_send_preroll;        // beim nächsten Aufnahmeblock zuerst den Vorlauf senden
 static volatile int s_mic_level;            // 0..100, für die Anzeige
 static volatile int s_out_level;
@@ -84,6 +87,7 @@ static void mic_task(void *arg)
     int ring_pos = 0;
     while (true) {
         audio_read(stereo, CHUNK_FRAMES);
+        wake_feed(stereo, CHUNK_FRAMES);
         if (s_state != ST_RECORDING) {
             for (int i = 0; i < CHUNK_FRAMES; i++) {
                 ring[ring_pos][i] = stereo[2 * i];
@@ -97,6 +101,13 @@ static void mic_task(void *arg)
                 net_send_audio(ring[(ring_pos + k) % PREROLL_CHUNKS], CHUNK_FRAMES);
             }
             s_rec_frames += PREROLL_CHUNKS * CHUNK_FRAMES;
+        }
+        if (s_cancel_requested) {
+            s_cancel_requested = false;
+            ESP_LOGI(TAG, "Nichts gesagt, verworfen");
+            net_send_json("{\"type\":\"audio_cancel\"}");
+            set_state(ST_IDLE);
+            continue;
         }
         if (s_stop_requested || s_rec_frames >= AUDIO_SAMPLE_RATE * MAX_REC_SECONDS) {
             if (s_rec_frames < MIN_REC_FRAMES) {
@@ -142,6 +153,21 @@ static void playback_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(10));
                 continue;
             }
+        }
+        if (s_beep_requested) {
+            s_beep_requested = false;
+            // 120 ms, 1 kHz, leise, mit weichem Ein- und Ausblenden
+            for (int blk = 0; blk < 6; blk++) {
+                for (int i = 0; i < CHUNK_FRAMES; i++) {
+                    int n = blk * CHUNK_FRAMES + i;
+                    float env = n < 320 ? n / 320.0f : (n > 1600 ? (1920 - n) / 320.0f : 1.0f);
+                    int16_t v = (int16_t)(6000.0f * env * sinf(2.0f * 3.14159265f * 1000.0f * n / AUDIO_SAMPLE_RATE));
+                    stereo[2 * i] = v;
+                    stereo[2 * i + 1] = v;
+                }
+                audio_write(stereo, CHUNK_FRAMES);
+            }
+            continue;
         }
         if (s_state != ST_PLAYING) {
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -205,7 +231,7 @@ static i2c_master_bus_handle_t i2c_init(void)
     return bus;
 }
 
-static void start_recording(void)
+static void start_recording(bool preroll)
 {
     if (s_state == ST_WAITING || s_state == ST_PLAYING) {
         ESP_LOGI(TAG, "Antwort unterbrochen");
@@ -213,8 +239,9 @@ static void start_recording(void)
     xStreamBufferReset(s_rx_audio);
     s_stop_requested = false;
     s_rec_frames = 0;
+    s_cancel_requested = false;
     net_send_json("{\"type\":\"audio_start\"}");
-    s_send_preroll = true;   // beendet auf dem Server auch eine laufende Antwort
+    s_send_preroll = preroll;   // beendet auf dem Server auch eine laufende Antwort
     set_state(ST_RECORDING);
 }
 
@@ -273,13 +300,16 @@ static ui_mode_t desired_mode(state_t st, const char **detail, const char *err, 
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Etappe 5: Anzeige");
+    ESP_LOGI(TAG, "Etappe 6: Aktivierungswort");
     ESP_ERROR_CHECK(display_init());
     ui_init();
 
     if (audio_init(i2c_init()) != ESP_OK) {
         ui_set_mode(UI_ERROR, "AUDIO");
         return;
+    }
+    if (wake_init() != ESP_OK) {
+        ESP_LOGW(TAG, "Aktivierungswort nicht verfügbar, nur Tasten");
     }
     int volume = VOLUME_START;
 
@@ -312,6 +342,7 @@ void app_main(void)
     int ping_ms = -1;
     int64_t next_ping = 0, next_status = 0, wait_since = 0;
     int held_btn = -1;                // gedrückte Taste, -1 = keine
+    bool wake_rec = false;            // Aufnahme wurde per Aktivierungswort gestartet
     int64_t held_since = 0, rec_started_at = -1;
 
     while (true) {
@@ -351,8 +382,35 @@ void app_main(void)
             } else {
                 err_until = 0;
                 ui_clear_text();
-                start_recording();
+                start_recording(true);
                 rec_started_at = held_since;
+                wake_rec = false;
+            }
+        }
+
+        // Aktivierungswort: nur im Ruhezustand (ohne Echounterdrückung hört er sich sonst selbst)
+        if (wake_take_detected()) {
+            if (s_state == ST_IDLE && net_is_connected()) {
+                err_until = 0;
+                ui_clear_text();
+                start_recording(false);       // das Wort selbst nicht mitschicken
+                wake_rec = true;
+                wake_listen_start(now);
+                s_beep_requested = true;
+            } else {
+                ESP_LOGI(TAG, "Aktivierungswort ignoriert (Zustand %d)", s_state);
+            }
+        }
+        if (wake_rec) {
+            if (s_state != ST_RECORDING) {
+                wake_rec = false;
+            } else if (!s_stop_requested) {
+                int r = wake_listen_poll(now);
+                if (r == 1) {
+                    s_stop_requested = true;  // Pause nach dem Sprechen: abschicken
+                } else if (r == 2) {
+                    s_cancel_requested = true;
+                }
             }
         }
 
