@@ -15,7 +15,7 @@ HISTORY_TTL_SECONDS = 300    # nach 5 Minuten Pause beginnt ein neues Gespräch
 
 
 class Responder(Protocol):
-    def reply(self, user_text: str) -> AsyncIterator[str]:
+    def reply(self, user_text: str, turn=None) -> AsyncIterator[str]:
         """Liefert die Antwort als Textstücke, sobald sie entstehen."""
         ...
 
@@ -49,11 +49,11 @@ class ClaudeResponder:
         drop = {"thinking", "redacted_thinking", "tool_use"}
         return [b for i, b in enumerate(content) if i >= last_fb or b.type not in drop]
 
-    async def reply(self, user_text: str) -> AsyncIterator[str]:
+    async def reply(self, user_text: str, turn=None) -> AsyncIterator[str]:
         self._prepare_history(user_text)
         answered = False
         try:
-            async for text in self._stream():
+            async for text in self._stream(turn):
                 yield text
             answered = True
         finally:
@@ -63,7 +63,7 @@ class ClaudeResponder:
                 if self._messages and self._messages[-1]["role"] == "user":
                     self._messages.pop()
 
-    async def _stream(self) -> AsyncIterator[str]:
+    async def _stream(self, turn) -> AsyncIterator[str]:
         t0 = time.monotonic()
         first = None
         async with self._client.beta.messages.stream(
@@ -82,6 +82,11 @@ class ClaudeResponder:
                 yield text
             msg = await stream.get_final_message()
 
+        if turn is not None:
+            u = msg.usage
+            turn.add(msg.model, input=u.input_tokens, output=u.output_tokens,
+                     cache_read=u.cache_read_input_tokens or 0,
+                     cache_write=u.cache_creation_input_tokens or 0)
         self._last_activity = time.monotonic()
         if msg.stop_reason == "refusal":
             log.warning("Claude hat abgelehnt")

@@ -24,6 +24,7 @@ from llm import ClaudeResponder
 from stt import Transcriber
 from text import SentenceSplitter
 import tts
+from usage import Turn, UsageLog
 
 log = logging.getLogger("sprachassistent")
 
@@ -51,6 +52,7 @@ class Engines:
         self.claude = anthropic.AsyncAnthropic()      # liest ANTHROPIC_API_KEY
         self.system_prompt = (BASE / "persona.txt").read_text(encoding="utf-8").strip()
         self.stt_lock = asyncio.Lock()                # ein Whisper-Lauf zur Zeit
+        self.usage = UsageLog(BASE / "usage.json")
 
 
 ENGINES: Engines | None = None
@@ -87,9 +89,9 @@ class Session:
             log.info("Antwort abgebrochen")
             self.task.cancel()
 
-    async def speak_fixed(self, text: str) -> None:
+    async def speak_fixed(self, text: str, turn: Turn | None = None) -> None:
         await send_json(self.ws, type="state", state="speaking")
-        await self._send_paced(self.e.tts.stream(text))
+        await self._send_paced(self.e.tts.stream(text, turn))
         await send_json(self.ws, type="audio_end")
 
     async def _send_paced(self, pcms) -> None:
@@ -106,6 +108,7 @@ class Session:
 
     async def respond(self, pcm: bytes) -> None:
         t0 = time.monotonic()
+        turn = Turn()
         try:
             await send_json(self.ws, type="state", state="thinking")
             async with self.e.stt_lock:
@@ -114,7 +117,7 @@ class Session:
             log.info("Erkannt in %.2f s (%.1f s Ton): %s", t_stt, len(pcm) / BYTES_PER_SECOND,
                      text if LOG_TRANSCRIPTS else f"{len(text)} Zeichen")
             if not text:
-                await self.speak_fixed(PHRASE_NOT_UNDERSTOOD)
+                await self.speak_fixed(PHRASE_NOT_UNDERSTOOD, turn)
                 return
             await send_json(self.ws, type="transcript", text=text)
 
@@ -124,7 +127,7 @@ class Session:
             async def produce_text() -> None:
                 splitter = SentenceSplitter()
                 try:
-                    async for piece in self.responder.reply(text):
+                    async for piece in self.responder.reply(text, turn):
                         for s in splitter.feed(piece):
                             await sentences.put(s)
                     for s in splitter.flush():
@@ -135,7 +138,7 @@ class Session:
             async def synthesize() -> None:
                 try:
                     while (s := await sentences.get()) is not None:
-                        async for pcm_out in self.e.tts.stream(s):
+                        async for pcm_out in self.e.tts.stream(s, turn):
                             await audio.put(pcm_out)
                 finally:
                     await audio.put(None)
@@ -164,9 +167,11 @@ class Session:
         except Exception:
             log.exception("Fehler bei der Antwort")
             try:
-                await self.speak_fixed(PHRASE_ERROR)
+                await self.speak_fixed(PHRASE_ERROR, turn)
             except Exception:
                 await send_json(self.ws, type="audio_end")
+        finally:
+            self.e.usage.record(turn)             # auch abgebrochene Antworten kosten Tokens
 
 
 async def _aiter(items):

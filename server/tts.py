@@ -23,7 +23,8 @@ TARGET_RATE = 16000
 
 
 class Synthesizer(Protocol):
-    def stream(self, text: str) -> AsyncIterator[bytes]:
+    def stream(self, text: str, turn=None) -> AsyncIterator[bytes]:
+        """turn: optional usage.Turn, in den die verbrauchten Tokens eingetragen werden."""
         ...
 
 
@@ -71,7 +72,7 @@ class GeminiSynthesizer:
         self._client = httpx2.AsyncClient(timeout=httpx2.Timeout(30.0, connect=5.0))
         log.info("Gemini-TTS: %s, Stimme %s", self._model, self._voice)
 
-    async def stream(self, text: str) -> AsyncIterator[bytes]:
+    async def stream(self, text: str, turn=None) -> AsyncIterator[bytes]:
         item = {"type": "text", "text": text}
         if self._style:
             item["annotations"] = [{"type": "speech_metadata", "style": self._style}]
@@ -103,6 +104,11 @@ class GeminiSynthesizer:
                     out = resampler.process(base64.b64decode(delta["data"]))
                     if out:
                         yield out
+                elif ev.get("event_type") == "interaction.completed" and turn is not None:
+                    u = (ev.get("interaction") or {}).get("usage") or {}
+                    turn.add(self._model, input=u.get("total_input_tokens", 0),
+                             cache_read=u.get("total_cached_tokens", 0),
+                             output=u.get("total_output_tokens", 0))
                 elif ev.get("event_type") == "error" or "error" in ev:
                     raise RuntimeError(f"Gemini-TTS meldet Fehler: {str(ev)[:300]}")
 
@@ -129,7 +135,7 @@ class PiperSynthesizer:
             parts.append(samples)
         return np.concatenate(parts).tobytes() if parts else b""
 
-    async def stream(self, text: str) -> AsyncIterator[bytes]:
+    async def stream(self, text: str, turn=None) -> AsyncIterator[bytes]:
         async with self._lock:
             pcm = await asyncio.to_thread(self._synthesize, text)
         if pcm:
@@ -144,10 +150,10 @@ class FallbackSynthesizer:
         self._primary = primary
         self._fallback = fallback
 
-    async def stream(self, text: str) -> AsyncIterator[bytes]:
+    async def stream(self, text: str, turn=None) -> AsyncIterator[bytes]:
         started = False
         try:
-            async for chunk in self._primary.stream(text):
+            async for chunk in self._primary.stream(text, turn):
                 started = True
                 yield chunk
             return
@@ -157,7 +163,7 @@ class FallbackSynthesizer:
             if started:
                 raise
             log.warning("Sprachausgabe fällt auf Piper zurück: %s", e)
-        async for chunk in self._fallback.stream(text):
+        async for chunk in self._fallback.stream(text, turn):
             yield chunk
 
 
