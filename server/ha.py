@@ -7,6 +7,8 @@ gibt es nicht. Zugang über HA_URL und HA_TOKEN (langlebiger Token) aus der Umge
 Aktionen laut Doku von Home Assistant (geprüft am 2026-12-25):
 - switch/light: turn_on, turn_off
 - music_assistant.play_media: media_id, media_type, artist, enqueue, radio_mode, shuffle
+- music_assistant.get_queue (Ziel entity_id, limit, offset) und get_library
+  (config_entry_id, media_type, limit), beide nur lesend, Antwort über ?return_response
 - media_player: media_play, media_pause, media_stop, media_next_track,
   media_previous_track, volume_set (volume_level 0..1)
 """
@@ -44,6 +46,7 @@ class HomeAssistant:
         for eid in self.players.values():
             if not eid.startswith("media_player."):
                 raise ValueError(f"Player {eid}: nur media_player.* erlaubt")
+        self._ma_entry: str | None = None             # config_entry_id von Music Assistant
         self._client = httpx2.AsyncClient(
             base_url=os.environ["HA_URL"].rstrip("/"),
             headers={"Authorization": f"Bearer {os.environ['HA_TOKEN']}"},
@@ -123,6 +126,21 @@ class HomeAssistant:
                     "eager_input_streaming": True,
                 },
             ]
+        if self.players:
+            tools += [
+                {
+                    "name": "musik_warteschlange",
+                    "description": "Zeigt den laufenden Titel und die nächsten Titel in der Warteschlange eines Players.",
+                    "input_schema": {"type": "object", "properties": {"player": player_prop}},
+                    "eager_input_streaming": True,
+                },
+                {
+                    "name": "playlists_auflisten",
+                    "description": "Listet die Playlists in Music Assistant. Abspielen dann mit musik_abspielen und typ playlist.",
+                    "input_schema": {"type": "object", "properties": {}},
+                    "eager_input_streaming": True,
+                },
+            ]
         tools.append({
             "name": "geraete_status",
             "description": "Zeigt, welche Lichter an sind und was auf welchem Player läuft.",
@@ -132,7 +150,8 @@ class HomeAssistant:
         return tools
 
     def handles(self, name: str) -> bool:
-        return name in ("licht_schalten", "musik_abspielen", "musik_steuern", "musik_lautstaerke", "geraete_status")
+        return name in ("licht_schalten", "musik_abspielen", "musik_steuern", "musik_lautstaerke", "geraete_status",
+                        "musik_warteschlange", "playlists_auflisten")
 
     async def run_tool(self, name: str, args: object) -> tuple[str, bool]:
         """Führt ein Werkzeug aus. Liefert (Ergebnistext, is_error). Prüft die Eingabe selbst,
@@ -150,6 +169,10 @@ class HomeAssistant:
                 return await self._volume(args)
             if name == "geraete_status":
                 return await self._status()
+            if name == "musik_warteschlange":
+                return await self._queue(args)
+            if name == "playlists_auflisten":
+                return await self._playlists()
         except httpx2.HTTPStatusError as e:
             log.warning("Home Assistant meldet %s bei %s", e.response.status_code, name)
             return f"Home Assistant meldet einen Fehler ({e.response.status_code}): {e.response.text[:200]}", True
@@ -167,6 +190,19 @@ class HomeAssistant:
     async def _call(self, domain: str, service: str, data: dict) -> None:
         r = await self._client.post(f"/api/services/{domain}/{service}", json=data)
         r.raise_for_status()
+
+    async def _call_response(self, domain: str, service: str, data: dict) -> dict:
+        r = await self._client.post(f"/api/services/{domain}/{service}?return_response", json=data)
+        r.raise_for_status()
+        return r.json().get("service_response") or {}
+
+    async def _music_assistant_entry(self) -> str | None:
+        if self._ma_entry is None:
+            r = await self._client.get("/api/config/config_entries/entry", params={"domain": "music_assistant"})
+            r.raise_for_status()
+            entries = [e for e in r.json() if e.get("domain") == "music_assistant"]
+            self._ma_entry = entries[0]["entry_id"] if entries else None
+        return self._ma_entry
 
     async def _state(self, entity_id: str) -> dict:
         r = await self._client.get(f"/api/states/{entity_id}")
@@ -240,6 +276,33 @@ class HomeAssistant:
                 line += f", Lautstärke {round(a['volume_level'] * 100)} Prozent"
             lines.append(line)
         return "\n".join(lines), False
+
+
+    async def _queue(self, args: dict) -> tuple[str, bool]:
+        eid = self._player(args)
+        if not eid:
+            return "Player unbekannt.", True
+        info = (await self._call_response("music_assistant", "get_queue", {"entity_id": eid, "limit": 0})).get(eid, {})
+        if not info.get("items"):
+            return "Die Warteschlange ist leer.", False
+        idx = info.get("current_index") or 0
+        resp = await self._call_response("music_assistant", "get_queue",
+                                         {"entity_id": eid, "limit": 8, "offset": idx})
+        items = [i.get("name", "?") for i in resp.get(eid, {}).get("queue_items", [])]
+        lines = [f"{info.get('items')} Titel in der Warteschlange, Zufall {'an' if info.get('shuffle_enabled') else 'aus'}."]
+        if items:
+            lines.append(f"Läuft: {items[0]}")
+            lines += [f"Danach: {n}" for n in items[1:]]
+        return "\n".join(lines), False
+
+    async def _playlists(self) -> tuple[str, bool]:
+        entry = await self._music_assistant_entry()
+        if not entry:
+            return "Music Assistant ist in Home Assistant nicht eingerichtet.", True
+        resp = await self._call_response("music_assistant", "get_library",
+                                         {"config_entry_id": entry, "media_type": "playlist", "limit": 50})
+        names = [i.get("name", "?") for i in resp.get("items", [])]
+        return ("Playlists: " + "; ".join(names)) if names else "Keine Playlists gefunden.", False
 
 
 def create(allow_path: Path) -> HomeAssistant | None:
