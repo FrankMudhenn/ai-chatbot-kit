@@ -22,6 +22,8 @@ venv/
 server/models/
 server/usage.json
 server/memory.json
+server/ha_allow.json
+server/ha.env
 *.onnx
 *.onnx.json
 *.wav

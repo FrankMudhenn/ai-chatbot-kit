@@ -22,6 +22,7 @@ from websockets.http11 import Request, Response
 
 from llm import ClaudeResponder
 from memory import Memory
+import ha
 import stt
 from text import SentenceSplitter
 import tts
@@ -54,6 +55,7 @@ class Engines:
         self.claude = anthropic.AsyncAnthropic()      # liest ANTHROPIC_API_KEY
         self.persona = (BASE / "persona.txt").read_text(encoding="utf-8").strip()
         self.memory = Memory(BASE / "memory.json")
+        self.home = ha.create(BASE / "ha_allow.json")   # None ohne Home Assistant
         self.responders: dict[str, ClaudeResponder] = {}   # ein Gespräch je Gerät
         self.stt_lock = asyncio.Lock()                # eine Erkennung zur Zeit
         self.usage = UsageLog(BASE / "usage.json")
@@ -91,7 +93,7 @@ class Session:
     def responder(self) -> ClaudeResponder:
         r = self.e.responders.get(self.device)
         if r is None:
-            r = self.e.responders[self.device] = ClaudeResponder(self.e.claude, self.e.persona, self.e.memory)
+            r = self.e.responders[self.device] = ClaudeResponder(self.e.claude, self.e.persona, self.e.memory, self.e.home)
         return r
 
     def cancel_reply(self) -> None:

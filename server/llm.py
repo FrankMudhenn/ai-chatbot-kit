@@ -8,7 +8,7 @@ from typing import Protocol
 
 from anthropic import AsyncAnthropic
 
-from memory import TOOLS, Memory
+from memory import TOOLS as MEMORY_TOOLS, Memory
 
 log = logging.getLogger("sprachassistent.llm")
 
@@ -26,10 +26,12 @@ class Responder(Protocol):
 class ClaudeResponder:
     """Ein Gespräch mit Claude. Eine Instanz je Gerät, überdauert Verbindungsabbrüche."""
 
-    def __init__(self, client: AsyncAnthropic, persona: str, memory: Memory) -> None:
+    def __init__(self, client: AsyncAnthropic, persona: str, memory: Memory, home=None) -> None:
         self._client = client
         self._persona = persona
         self._memory = memory
+        self._home = home                              # ha.HomeAssistant oder None
+        self._tools = MEMORY_TOOLS + (home.tools() if home else [])
         self._model = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-6")
         self._messages: list[dict] = []
         self._system: list[dict] = []
@@ -101,7 +103,7 @@ class ClaudeResponder:
                 max_tokens=2048,
                 system=self._system,
                 messages=self._messages,
-                tools=TOOLS,
+                tools=self._tools,
                 output_config={"effort": "low"},      # kurze Alltagsantworten, schnell
                 cache_control={"type": "ephemeral"},  # Verlauf zwischen den Wortwechseln cachen
                 betas=["server-side-fallback-2026-07-01"],
@@ -137,7 +139,10 @@ class ClaudeResponder:
             results = []
             for block in msg.content:
                 if block.type == "tool_use":
-                    result, is_error = self._memory.run_tool(block.name, block.input)
+                    if self._home and self._home.handles(block.name):
+                        result, is_error = await self._home.run_tool(block.name, block.input)
+                    else:
+                        result, is_error = self._memory.run_tool(block.name, block.input)
                     results.append({"type": "tool_result", "tool_use_id": block.id,
                                     "content": result, "is_error": is_error})
             self._messages.append({"role": "user", "content": results})

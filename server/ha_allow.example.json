@@ -1,0 +1,12 @@
+{
+  "_hinweis": "Kopie als ha_allow.json anlegen. Nur diese Geräte darf der Assistent steuern. entity_ids aus Home Assistant abfragen, nicht raten. Links steht der Name, den Claude und der Nutzer verwenden.",
+  "lichter": {
+    "Deckenlicht Küche": "switch.beispiel_kueche_decke",
+    "Licht Flur": "light.beispiel_flur"
+  },
+  "player": {
+    "Wohnzimmer": "media_player.beispiel_wohnzimmer",
+    "Haus": "media_player.beispiel_haus"
+  },
+  "standard_player": "Wohnzimmer"
+}
