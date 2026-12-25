@@ -7,6 +7,8 @@
 
 import asyncio
 import base64
+import re
+import time
 import json
 import logging
 import os
@@ -60,13 +62,30 @@ class Resampler24to16:
         return np.clip(out, -32768, 32767).astype(np.int16).tobytes()
 
 
+class RateLimited(RuntimeError):
+    """Kontingent ausgeschöpft (HTTP 429). retry_after: Sekunden bis zur Freigabe."""
+
+    def __init__(self, message: str, retry_after: float) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _retry_after(detail: str) -> float:
+    # Google schreibt z. B. "Please retry in 4h8m47s"
+    m = re.search(r"retry in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?", detail)
+    if not m or not any(m.groups()):
+        return 3600.0
+    h, mi, se = (float(x) if x else 0.0 for x in m.groups())
+    return h * 3600 + mi * 60 + se
+
+
 class GeminiSynthesizer:
     URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
     SOURCE_RATE = 24000          # 16000 lehnt die API ab (am 2026-12-25 geprüft)
 
-    def __init__(self) -> None:
+    def __init__(self, model: str) -> None:
         self._key = os.environ["GEMINI_API_KEY"]
-        self._model = os.environ.get("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
+        self._model = model
         self._voice = os.environ.get("GEMINI_VOICE", "Charon")
         self._style = os.environ.get("GEMINI_TTS_STYLE", "")
         self._client = httpx2.AsyncClient(timeout=httpx2.Timeout(30.0, connect=5.0))
@@ -87,8 +106,10 @@ class GeminiSynthesizer:
         resampler = Resampler24to16()
         async with self._client.stream("POST", self.URL, headers=headers, json=body) as r:
             if r.status_code != 200:
-                detail = (await r.aread())[:300].decode(errors="replace")
-                raise RuntimeError(f"Gemini-TTS HTTP {r.status_code}: {detail}")
+                detail = (await r.aread())[:400].decode(errors="replace")
+                if r.status_code == 429:
+                    raise RateLimited(f"{self._model}: Kontingent ausgeschöpft", _retry_after(detail))
+                raise RuntimeError(f"Gemini-TTS {self._model} HTTP {r.status_code}: {detail[:200]}")
             async for line in r.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -142,34 +163,46 @@ class PiperSynthesizer:
             yield pcm
 
 
-class FallbackSynthesizer:
-    """Nimmt die erste Variante und wechselt bei einem Fehler auf die zweite,
-    solange noch kein Ton dieses Satzes gesendet wurde."""
+class ChainSynthesizer:
+    """Probiert die Varianten der Reihe nach, solange von diesem Satz noch kein Ton
+    gesendet wurde. Eine Variante mit ausgeschöpftem Kontingent wird übersprungen,
+    bis der Anbieter sie wieder freigibt."""
 
-    def __init__(self, primary: Synthesizer, fallback: Synthesizer) -> None:
-        self._primary = primary
-        self._fallback = fallback
+    def __init__(self, synths: list[tuple[str, Synthesizer]]) -> None:
+        self._synths = synths
+        self._blocked_until = [0.0] * len(synths)
 
     async def stream(self, text: str, turn=None) -> AsyncIterator[bytes]:
-        started = False
-        try:
-            async for chunk in self._primary.stream(text, turn):
-                started = True
-                yield chunk
-            return
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            if started:
+        last_error: Exception | None = None
+        for i, (name, synth) in enumerate(self._synths):
+            if time.monotonic() < self._blocked_until[i]:
+                continue
+            started = False
+            try:
+                async for chunk in synth.stream(text, turn):
+                    started = True
+                    yield chunk
+                return
+            except asyncio.CancelledError:
                 raise
-            log.warning("Sprachausgabe fällt auf Piper zurück: %s", e)
-        async for chunk in self._fallback.stream(text, turn):
-            yield chunk
+            except RateLimited as e:
+                self._blocked_until[i] = time.monotonic() + e.retry_after
+                log.warning("%s gesperrt für %.0f min, nehme die nächste Sprachausgabe", name, e.retry_after / 60)
+                last_error = e
+            except Exception as e:
+                log.warning("Sprachausgabe %s fehlgeschlagen: %s", name, e)
+                last_error = e
+            if started:
+                raise last_error
+        raise last_error or RuntimeError("keine Sprachausgabe verfügbar")
 
 
 def create(model_dir: Path) -> Synthesizer:
     piper = PiperSynthesizer(model_dir)
-    if os.environ.get("TTS_ENGINE", "gemini") == "gemini" and os.environ.get("GEMINI_API_KEY"):
-        return FallbackSynthesizer(GeminiSynthesizer(), piper)
-    log.info("Sprachausgabe nur lokal mit Piper")
-    return piper
+    if os.environ.get("TTS_ENGINE", "gemini") != "gemini" or not os.environ.get("GEMINI_API_KEY"):
+        log.info("Sprachausgabe nur lokal mit Piper")
+        return piper
+    # Reihenfolge: zuerst das günstige Modell; jedes hat ein eigenes Tageskontingent
+    models = os.environ.get("GEMINI_TTS_MODELS", "gemini-3.8-flash-lite-tts,gemini-3.8-flash-tts").split(",")
+    chain = [(m.strip(), GeminiSynthesizer(m.strip())) for m in models if m.strip()]
+    return ChainSynthesizer(chain + [("piper", piper)])
