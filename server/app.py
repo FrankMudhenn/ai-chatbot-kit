@@ -317,6 +317,8 @@ async def main() -> None:
         max_size=64 * 1024,
         ping_interval=20,
         ping_timeout=20,
+        close_timeout=120,        # nach dem Firmware-Image nicht nach 10 s hart trennen
+        open_timeout=120,         # das Firmware-Image läuft über denselben Aufbau, das Gerät schreibt dabei in den Flash
     ) as server:
         log.info("Lausche auf %s:%d", HOST, PORT)
         await server.serve_forever()
