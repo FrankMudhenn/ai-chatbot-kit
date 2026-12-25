@@ -14,6 +14,8 @@ Eigene Firmware und ein eigener Server im Heimnetz statt der mitgelieferten Soft
 
 Das Quellprojekt hatte zuletzt keine erkennbare Lizenz. Nur zum Nachschlagen verwenden, keinen Code übernehmen.
 
+Zweite Quelle: die Firmware von LAFVIN, ein angepasster Xiaozhi-Fork unter MIT-Lizenz, https://github.com/lafvintech/LAFVIN-AI-Chatbot (Branch `src`, Board `main/boards/lafvin-aichatbot/`). Sie bestätigt Pins, Display-Ausrichtung, ES7210 an 0x82 (8 Bit) und die LED an GPIO 48. Dort ist `AUDIO_INPUT_REFERENCE` gesetzt, der ES7210 nimmt also zusätzlich das Lautsprechersignal als Referenz für die Echounterdrückung auf. Wir schreiben trotzdem eigenen Code.
+
 ## Hardware
 - ESP32-S3 N16R8: 16 MB Flash, 8 MB Octal-PSRAM
 - LAFVIN AI Chatbot Shield
@@ -21,7 +23,9 @@ Das Quellprojekt hatte zuletzt keine erkennbare Lizenz. Nur zum Nachschlagen ver
 - Audio: ES8311 (Lautsprecher), ES7210 (Mikrofon), Verstärker [Quelle]
 - WLAN: nur 2,4 GHz
 
-### Pinbelegung [Quelle]
+### Pinbelegung [Quelle, LAFVIN-Doku]
+Die Werte stimmen mit der Verkabelungstabelle der LAFVIN-Doku überein: https://lafvin-ai-chatbot.readthedocs.io/en/latest/Tutorial/2.hardware_connect.html. Diese Tabelle gilt für das Breadboard. Für die feste Steckverbindung auf dem Shield zeigt die Doku nur ein Bild. Wir nutzen die feste Steckverbindung, deshalb in Etappe 1 bestätigen. Chips, I2C-Adressen und Display-Auflösung nennt die Doku nicht, die bleiben [Quelle]. Die Doku spricht von 4 Tasten, ordnet aber nur UP und DOWN einen GPIO zu.
+
 | Funktion | GPIO |
 |---|---|
 | Display SCK | 41 |
@@ -50,23 +54,28 @@ I2C-Adressen (7 Bit): ES8311 = 0x18, ES7210 = 0x41
 - GPIO 0 und 45 sind Strapping-Pins. Ihr Pegel beim Start beeinflusst das Booten.
 - Manche Codec-Treiber erwarten 8-Bit-I2C-Adressen (0x18 wird 0x30, 0x41 wird 0x82). Vorher in der Treiberdoku prüfen.
 - Lautstärke beim ersten Test niedrig einstellen.
+- Stromversorgung: Bei Lautstärke 100 flimmert am USB-Port des PCs das Display, weil die Spannung einbricht. Deshalb über ein Netzteil mit mindestens 2 A oder einen aktiven Hub am UART-Port versorgen. Kein Netzteil an den nativen USB-Port: D+/D- sind die Tasten UP/DOWN, und ob die beiden Buchsen über Dioden getrennt sind, ist ungeprüft. In Etappe 6 die Spitzen per Software begrenzen.
+- Messwerte aus Etappe 3: Ping über WLAN 50 bis 70 ms, 3 s Ton (96000 Byte) hin und zurück ohne Verluste. Der Router bietet FT (802.11r) an, die ersten Verbindungsversuche scheitern, nach etwa 10 s steht die Verbindung.
+- Der WLAN-Treiber von Espressif schreibt auf INFO den Netzwerknamen ins Log, deshalb steht er auf WARN.
+- Messwerte aus Etappe 2: Sprache aus etwa 30 cm Abstand ergibt bei 30 dB Mikrofonverstärkung rund -31 dBFS RMS, Spitzen um 20 %. Mikrofon L und R liefern praktisch dasselbe Signal, ein Kanal genügt. Der Testton mit 25 % Aussteuerung ist bei Lautstärke 100 nur mäßig laut. Die Standardkurve von esp_codec_dev (1..100 entspricht -49,5..0 dB) lässt die untere Hälfte fast unhörbar, die Kurve in Etappe 6 anpassen.
+- An GPIO 48 hängt neben PA_EN auch die WS2812-RGB-LED der Hauptplatine (am Gerät geprüft). Jeder Pegelwechsel an PA_EN ist für die LED ein Datenbit, und Daten an die LED schalten den Verstärker kurz. Deshalb die LED beim Start einmal ausschalten, PA_EN danach möglichst eingeschaltet lassen und über den ES8311 stumm schalten.
 
 ## Architektur [Vorschlag]
 ```
 ESP32-S3  <-- WebSocket im LAN -->  Server  -->  Sprachmodell
-Ton, Display, Tasten                Whisper, Ablauf, Piper
+Ton, Display, Tasten                Parakeet, Ablauf, Gemini-TTS
 ```
 
 **Firmware:** ESP-IDF mit `esp_codec_dev` für beide Audio-Chips. Der ESP32 nimmt auf, spielt ab und zeigt den Zustand an, mehr nicht.
 
 **Server (Python):**
-1. Spracherkennung lokal mit `faster-whisper`
+1. Spracherkennung lokal mit NVIDIA Parakeet TDT 0.6B v3 (int8, ONNX-Export von istupakov, Lizenz CC-BY-4.0) über `onnx-asr` 0.13.0 (MIT), vom Nutzer entschieden am 2026-12-25. Auf der Container-CPU 0,3 bis 0,8 s je Frage, englische Titel werden gut erkannt. Alternative mit `STT_ENGINE=whisper`: `faster-whisper` 1.2.1 mit Modell small, etwa 1,7 s je Frage.
 2. Antwort über die Claude-API oder ein lokales Modell, hinter einer austauschbaren Schnittstelle
-3. Sprachausgabe lokal mit Piper und deutscher Stimme
+3. Sprachausgabe über Google Gemini TTS (vom Nutzer entschieden am 2026-12-25): Modell `gemini-3.8-flash-lite-tts`, Stimme Charon, gestreamt über die Interactions-API (`/v1beta/interactions`), Ausgabe 24 kHz, auf dem Server auf 16 kHz umgerechnet (16 kHz lehnt die API ab). Schlüssel als `GEMINI_API_KEY` auf dem Server. Kette: Lite, dann `gemini-3.8-flash-tts`. `gemini-2.5-flash-preview-tts` wurde am 2026-12-25 wieder entfernt, weil Google es in Kürze abschaltet (Angabe des Nutzers). Google begrenzt in Tier 1 die Anfragen pro Tag und Modell unabhängig vom Guthaben, Rücksetzung um Mitternacht Pacific-Zeit; ein Modell mit HTTP 429 wird höchstens 30 min übersprungen. Tagesbudget für Gemini TTS: 1 USD (vom Nutzer festgelegt am 2026-12-25, `TTS_DAILY_LIMIT_USD`), danach spricht Piper bis Mitternacht Ortszeit. Rückfall bei Fehlern: Piper lokal (`piper-tts` 1.9.2, GPL-3.0, nur als Abhängigkeit), Stimme `de_DE-thorsten-low`. Lokal getestet und verworfen, weil am Gerät kaum verständlich und ohne englische Aussprache: alle deutschen Piper-Stimmen einschließlich Ramona und Kyutai Pocket TTS. Die Sprachausgabe bleibt austauschbar.
 
-**Protokoll:** Ton binär als PCM, 16 Bit, mono, 16 kHz. Steuerung und Zustände als JSON. Die Abtastrate von Piper bei Bedarf auf dem Server umrechnen.
+**Protokoll:** Ton binär als PCM, 16 Bit, mono, 16 kHz. Steuerung und Zustände als JSON. Andere Abtastraten der Sprachausgabe rechnet der Server um.
 
-**Datenschutz:** Mit der Claude-API verlässt der erkannte Text samt Gesprächsverlauf das Heimnetz, mit einem lokalen Modell nichts.
+**Datenschutz:** Mit der Claude-API verlässt der erkannte Text samt Gesprächsverlauf das Heimnetz, mit einem lokalen Modell nichts. Mit Gemini TTS geht zusätzlich der Antworttext an Google (Paid Tier). Mit der Websuche (Server-Werkzeug der Claude-API, abschaltbar mit WEB_SEARCH=0) gehen Suchanfragen über Anthropic an einen Suchdienst. Schutz gegen eingeschleuste Anweisungen: Nach einer Suche führt der Server im selben Wortwechsel keine eigenen Werkzeuge aus (kein Schalten, keine Musik, keine Notizen), die Persona behandelt Suchergebnisse als Daten. Tonaufnahmen bleiben im Heimnetz. Gedächtnis (vom Nutzer gewünscht am 2026-12-25): Der Verlauf bleibt je Gerät bis zu 6 Stunden im Arbeitsspeicher. Notizen, die Claude mit den Werkzeugen merken/vergessen anlegt, liegen dauerhaft in `server/memory.json` (nicht im Repo) und gehen zu Beginn jedes Gesprächs an Claude. Den Verlauf auf der Platte zu speichern hat der Nutzer am 2026-12-25 vorerst abgelehnt.
 
 ## Verzeichnisse [Vorschlag]
 ```
@@ -78,13 +87,22 @@ docs/       Protokoll und Messergebnisse
 ## Etappen
 Eine Etappe nach der anderen. Erst weitergehen, wenn der Nutzer den Test am Gerät bestätigt hat.
 
-1. **Hardware prüfen:** I2C-Scan findet 0x18 und 0x41, das Display zeigt Text mit richtigen Farben und richtiger Ausrichtung, alle Tasten reagieren.
-2. **Ton:** Testton abspielen, danach 3 Sekunden aufnehmen und wiedergeben.
-3. **Netz:** WLAN mit automatischem Wiederverbinden, WebSocket zum Server, Ton hin und zurück.
-4. **Gespräch:** Taste halten, sprechen, loslassen, Antwort hören. Noch kein Aktivierungswort.
-5. **Anzeige:** Zustände bereit, hört zu, denkt, spricht und Fehler.
-6. **Alltag:** Einrichtung ohne neues Flashen, Lautstärke über UP/DOWN, Server startet automatisch.
-7. **Optional:** Aktivierungswort, Unterbrechen beim Sprechen, Updates über WLAN.
+1. ✅ **Hardware prüfen** (am Gerät bestätigt am 2026-12-25): I2C-Scan findet 0x18 und 0x41, das Display zeigt Text mit richtigen Farben und richtiger Ausrichtung, alle Tasten reagieren.
+2. ✅ **Ton** (am Gerät bestätigt am 2026-12-25): Testton abspielen, danach 3 Sekunden aufnehmen und wiedergeben.
+3. ✅ **Netz** (am Gerät bestätigt am 2026-12-25): WLAN mit automatischem Wiederverbinden, WebSocket zum Server, Ton hin und zurück.
+4. ✅ **Gespräch** (am Gerät bestätigt am 2026-12-25): Taste halten, sprechen, loslassen, Antwort hören. Noch kein Aktivierungswort.
+5. ✅ **Anzeige** (am Gerät bestätigt am 2026-12-25): Zustände bereit, hört zu, denkt, spricht und Fehler.
+6. ✅ **Alltag** (am Gerät bestätigt am 2026-12-25): Einrichtung ohne neues Flashen, Lautstärke über UP/DOWN, Server startet automatisch. Vorgezogen aus Etappe 8: Aktivierungswort „Computer“ mit ESP-SR (vom Nutzer gewünscht am 2026-12-25, Lizenz akzeptiert, siehe docs/abhaengigkeiten.md). Am Gerät: Lautstärke 70 ohne Flimmern, „Computer“ wird mit einem Mikrofon und Schwelle 0,55 zuverlässig erkannt, Frage endet nach 0,5 s Stille. Einrichtung ohne Flashen über eigenes WLAN und Webseite (UP+DOWN 3 s), am Gerät bestätigt. Echounterdrückung mit der Referenz am ES7210 (TDM, Kanal 0 Mikrofon, Kanal 1 Lautsprecher): „Computer“ unterbricht die Antwort, am Gerät bestätigt, Ton bleibt unverändert.
+7. ✅ **Hausautomation** (am Gerät bestätigt am 2026-12-25: Licht, Musik, Warteschlange, Playlists über eine Erlaubnisliste in server/ha_allow.json, Vorlage ha_allow.example.json): Der Assistent steuert Home Assistant, auch Musik über Music Assistant (vom Nutzer ausdrücklich gewünscht, entschieden am 2026-12-25). Details siehe Abschnitt „Home Assistant“. Musik absenken (am Gerät bestätigt am 2026-12-25): Bei audio_start senkt der Server laufende Player auf DUCK_FACTOR (0,2) und stellt sie nach der Antwort zurück. Ein Lautstärkebefehl während der Absenkung wird erst danach wirksam, Status und relative Änderungen gehen vom Wert vor dem Absenken aus. Nach dem Aktivierungswort nimmt das Gerät höchstens 12 s auf, eine Pause zählt erst nach 0,4 s Sprache.
+8. ✅ **Optional:** Updates über WLAN (am Gerät bestätigt am 2026-12-25, mehrfach am Netzteil: Download, Neustart in die andere Partition, Bestätigung). Ablauf: `idf.py build`, dann `firmware/deploy_ota.sh <ssh-ziel>`; Geräte holen die neue Version beim nächsten Verbinden im Ruhezustand. Erreicht eine neue Firmware den Server nicht, startet nach dem nächsten Neustart die alte. Die Partitionstabelle (ota_0, ota_1, model) lässt sich nur über USB ändern. (Aktivierungswort und Unterbrechen sind in Etappe 6 vorgezogen.)
+
+## Home Assistant
+- Zugang über die REST- oder WebSocket-API von Home Assistant mit einem langlebigen Token. Der Nutzer legt den Token selbst an und gibt ihn über Komla als `HA_TOKEN` auf den Server, Adresse als `HA_URL`. Nie im Chat, im Log oder in Git.
+- Claude bekommt Werkzeuge (tool use) mit einer **Erlaubnisliste**, welche Aktionen auf welchen Geräten erlaubt sind, etwa Licht, Heizung oder Mediaplayer. Keine beliebigen Aktionsaufrufe.
+- Musik: Music Assistant ist als Integration in Home Assistant eingebunden. Abgespielt wird über die Aktion `play_media` der Domain `music_assistant` mit einem Player von Music Assistant als Ziel.
+- Die entity_ids der Geräte aus Home Assistant abfragen, nicht raten. Aktionsnamen und Parameter in der aktuellen Doku von Home Assistant und Music Assistant nachlesen, nicht aus dem Gedächtnis.
+- Die Conversation-API von Home Assistant (`/api/conversation/process`) wäre eine Alternative. Direkte Aktionen sind aber berechenbarer und deshalb der Standard.
+- Datenschutz: Gerätenamen und Zustände gehen als Teil des Gesprächs an die Claude-API.
 
 ## Öffentliches Repo
 Das Repo soll öffentlich werden. Deshalb gilt von Anfang an:
@@ -112,6 +130,10 @@ Der Port ist meist `/dev/ttyUSB0`. Fehlt der Zugriff:
 ```bash
 sudo usermod -aG dialout $USER   # danach neu anmelden
 ```
+
+Festgeschriebene Versionen:
+- ESP-IDF **v5.5.7**, in `~/esp/esp-idf`. Die Umgebung pro Terminal aktivieren mit `. ~/esp/esp-idf/export.sh`.
+- `espressif/esp_codec_dev` **1.6.2**. Auf ESP-IDF 6 erst wechseln, wenn `esp_codec_dev` 2.0 stabil ist.
 
 Firmware bauen und flashen, mit aktivierter ESP-IDF-Umgebung:
 ```bash

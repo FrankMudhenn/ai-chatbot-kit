@@ -20,6 +20,11 @@ venv/
 
 # Modelle und Aufnahmen
 server/models/
+server/usage.json
+server/memory.json
+server/ha_allow.json
+server/ha.env
+server/firmware/
 *.onnx
 *.onnx.json
 *.wav
