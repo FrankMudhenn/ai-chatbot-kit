@@ -93,7 +93,7 @@ Eine Etappe nach der anderen. Erst weitergehen, wenn der Nutzer den Test am Ger�
 4. ✅ **Gespräch** (am Gerät bestätigt am 2026-12-25): Taste halten, sprechen, loslassen, Antwort hören. Noch kein Aktivierungswort.
 5. ✅ **Anzeige** (am Gerät bestätigt am 2026-12-25): Zustände bereit, hört zu, denkt, spricht und Fehler.
 6. ✅ **Alltag** (am Gerät bestätigt am 2026-12-25): Einrichtung ohne neues Flashen, Lautstärke über UP/DOWN, Server startet automatisch. Vorgezogen aus Etappe 8: Aktivierungswort „Computer“ mit ESP-SR (vom Nutzer gewünscht am 2026-12-25, Lizenz akzeptiert, siehe docs/abhaengigkeiten.md). Am Gerät: Lautstärke 70 ohne Flimmern, „Computer“ wird mit einem Mikrofon und Schwelle 0,55 zuverlässig erkannt, Frage endet nach 0,5 s Stille. Einrichtung ohne Flashen über eigenes WLAN und Webseite (UP+DOWN 3 s), am Gerät bestätigt. Echounterdrückung mit der Referenz am ES7210 (TDM, Kanal 0 Mikrofon, Kanal 1 Lautsprecher): „Computer“ unterbricht die Antwort, am Gerät bestätigt, Ton bleibt unverändert.
-7. **Hausautomation:** Der Assistent steuert Home Assistant, auch Musik über Music Assistant (vom Nutzer ausdrücklich gewünscht, entschieden am 2026-12-25). Details siehe Abschnitt „Home Assistant“.
+7. ✅ **Hausautomation** (am Gerät bestätigt am 2026-12-25: Licht, Musik, Warteschlange, Playlists über eine Erlaubnisliste in server/ha_allow.json, Vorlage ha_allow.example.json): Der Assistent steuert Home Assistant, auch Musik über Music Assistant (vom Nutzer ausdrücklich gewünscht, entschieden am 2026-12-25). Details siehe Abschnitt „Home Assistant“.
 8. **Optional:** Updates über WLAN. (Aktivierungswort und Unterbrechen sind in Etappe 6 vorgezogen.)
 
 ## Home Assistant
