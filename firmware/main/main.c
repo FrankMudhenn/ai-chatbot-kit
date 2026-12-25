@@ -27,6 +27,7 @@
 #include "config.h"
 #include "setup.h"
 #include "ota.h"
+#include "esp_app_desc.h"
 #include "esp_system.h"
 #include "wifi.h"
 
@@ -305,7 +306,7 @@ static ui_mode_t desired_mode(state_t st, const char **detail, const char *err, 
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Etappe 6: Aktivierungswort");
+    ESP_LOGI(TAG, "Sprachassistent, Firmware %s", esp_app_get_description()->version);
     ESP_ERROR_CHECK(display_init());
     ESP_ERROR_CHECK(config_init());
     if (config_setup_requested() || !config_complete()) {
