@@ -15,6 +15,7 @@ static const char *TAG = "wake";
 
 #define SILENCE_MS     500      // so lange Stille nach dem Sprechen beendet die Frage
 #define NO_SPEECH_MS   4000     // so lange nach dem Aktivierungswort auf den Anfang warten
+#define MIN_SPEECH_MS  400      // so viel Sprache insgesamt, bevor eine Pause die Frage beendet
 #define MAX_LISTEN_MS  12000    // spätestens dann abschicken (z. B. wenn Musik die Pause überdeckt)
 #define WAKE_THRESHOLD 0.55f    // Erkennungsschwelle (Modell: 0,65); kleiner = empfindlicher, öfter Fehlalarm
 
@@ -26,6 +27,8 @@ static volatile bool s_detected;
 static volatile bool s_speech_seen;
 static volatile int64_t s_last_speech_ms;
 static volatile int64_t s_listen_start_ms;
+static volatile int s_speech_ms;            // Sprache seit dem Aktivierungswort
+static int s_fetch_ms;                      // Dauer eines Fetch-Blocks
 
 static void fetch_task(void *arg)
 {
@@ -41,7 +44,12 @@ static void fetch_task(void *arg)
         if (r->vad_state == VAD_SPEECH) {
             int64_t now = esp_timer_get_time() / 1000;
             if (now - s_listen_start_ms > 300) {   // Ausklang des Aktivierungsworts nicht mitzählen
-                s_speech_seen = true;
+                // Erst nach etwas Sprache zählt eine Pause als Ende der Frage. Sonst beendet
+                // z. B. Musik, die gleich danach leiser gestellt wird, die Aufnahme sofort.
+                s_speech_ms += s_fetch_ms;
+                if (s_speech_ms >= MIN_SPEECH_MS) {
+                    s_speech_seen = true;
+                }
                 s_last_speech_ms = now;
             }
         }
@@ -84,6 +92,7 @@ esp_err_t wake_init(void)
         return ESP_FAIL;
     }
     s_feed_frames = s_afe->get_feed_chunksize(s_data);
+    s_fetch_ms = s_afe->get_fetch_chunksize(s_data) * 1000 / 16000;
     int ch = s_afe->get_feed_channel_num(s_data);
     ESP_LOGI(TAG, "ESP-SR bereit (%s), Block %d Frames, %d Kanal, Schwelle %.2f", wn, s_feed_frames, ch, WAKE_THRESHOLD);
     if (ch != 2) {
@@ -132,6 +141,7 @@ bool wake_take_detected(void)
 void wake_listen_start(int64_t now_ms)
 {
     s_speech_seen = false;
+    s_speech_ms = 0;
     s_listen_start_ms = now_ms;
 }
 

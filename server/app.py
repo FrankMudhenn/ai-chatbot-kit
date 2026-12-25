@@ -269,10 +269,13 @@ class Session:
             except Exception:
                 await send_json(self.ws, type="audio_end")
         finally:
-            self.e.usage.record(turn)             # auch abgebrochene Antworten kosten Tokens
             if not (asyncio.current_task() and asyncio.current_task().cancelling()):
                 # das Gerät spielt noch den Puffer ab (höchstens MAX_AHEAD_SECONDS voraus)
                 self.schedule_unduck(MAX_AHEAD_SECONDS + 1.0)
+            try:
+                self.e.usage.record(turn)         # auch abgebrochene Antworten kosten Tokens
+            except Exception:
+                log.exception("Kostenabrechnung fehlgeschlagen")
 
 
 async def _aiter(items):

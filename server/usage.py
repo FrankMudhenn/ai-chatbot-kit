@@ -67,7 +67,7 @@ class UsageLog:
             turn_usd += c
             m = today["models"].setdefault(model, dict.fromkeys(FIELDS, 0))
             for k in FIELDS:
-                m[k] += tokens[k]
+                m[k] = m.get(k, 0) + tokens[k]   # ältere Einträge kennen nicht alle Felder
             detail = "/".join(f"{k} {tokens[k]}" for k in FIELDS if tokens[k])
             parts.append(f"{model}: {detail}")
         today["usd"] += turn_usd
