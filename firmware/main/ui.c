@@ -18,6 +18,7 @@
 
 #define REVEAL_CPS    26          // Antworttext ungefähr im Sprechtempo zeigen (Zeichen je Sekunde)
 #define PENDING_MAX   1024
+#define TEXT_CLEAR_MS 30000       // Frage und Antwort so lange nach dem Ende stehen lassen
 
 #define COLOR_DRED    0x7800
 #define COLOR_DYELLOW 0x6300
@@ -29,6 +30,8 @@ static int s_level;
 static int s_anim;               // Bildnummer der Animation
 static int64_t s_next_frame;
 static int s_last_r;             // letzter Radius beim Zuhören
+static int64_t s_ready_since;    // seit wann wieder bereit (0 = Text schon gelöscht oder keiner da)
+static int s_nlines;             // belegte Textzeilen (siehe unten)
 
 // Antworttext, der noch nicht angezeigt ist (wird im Sprechtempo aufgedeckt)
 static char s_pending[PENDING_MAX];
@@ -160,6 +163,7 @@ void ui_set_mode(ui_mode_t mode, const char *detail)
     if (mode == UI_SPEAKING && s_mode != UI_SPEAKING) {
         s_reveal_ms = esp_timer_get_time() / 1000;   // Aufdecken beginnt mit dem ersten Ton
     }
+    s_ready_since = (mode == UI_READY) ? esp_timer_get_time() / 1000 : 0;
     s_mode = mode;
     s_anim = 0;
     s_level = 0;
@@ -233,6 +237,12 @@ void ui_tick(void)
     int64_t now = esp_timer_get_time() / 1000;
     if (s_mode == UI_SPEAKING) {
         reveal(now, false);
+    }
+    if (s_ready_since && now - s_ready_since > TEXT_CLEAR_MS) {
+        s_ready_since = 0;
+        if (s_nlines > 0) {
+            ui_clear_text();
+        }
     }
     if (now < s_next_frame) {
         return;
