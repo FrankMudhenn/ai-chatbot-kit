@@ -21,7 +21,9 @@ Das Quellprojekt hatte zuletzt keine erkennbare Lizenz. Nur zum Nachschlagen ver
 - Audio: ES8311 (Lautsprecher), ES7210 (Mikrofon), Verstärker [Quelle]
 - WLAN: nur 2,4 GHz
 
-### Pinbelegung [Quelle]
+### Pinbelegung [Quelle, LAFVIN-Doku]
+Die Werte stimmen mit der Verkabelungstabelle der LAFVIN-Doku überein: https://lafvin-ai-chatbot.readthedocs.io/en/latest/Tutorial/2.hardware_connect.html. Diese Tabelle gilt für das Breadboard. Für die feste Steckverbindung auf dem Shield zeigt die Doku nur ein Bild. Wir nutzen die feste Steckverbindung, deshalb in Etappe 1 bestätigen. Chips, I2C-Adressen und Display-Auflösung nennt die Doku nicht, die bleiben [Quelle]. Die Doku spricht von 4 Tasten, ordnet aber nur UP und DOWN einen GPIO zu.
+
 | Funktion | GPIO |
 |---|---|
 | Display SCK | 41 |
@@ -112,6 +114,10 @@ Der Port ist meist `/dev/ttyUSB0`. Fehlt der Zugriff:
 ```bash
 sudo usermod -aG dialout $USER   # danach neu anmelden
 ```
+
+Festgeschriebene Versionen:
+- ESP-IDF **v5.5.7**, in `~/esp/esp-idf`. Die Umgebung pro Terminal aktivieren mit `. ~/esp/esp-idf/export.sh`.
+- `espressif/esp_codec_dev` **1.6.2**. Auf ESP-IDF 6 erst wechseln, wenn `esp_codec_dev` 2.0 stabil ist.
 
 Firmware bauen und flashen, mit aktivierter ESP-IDF-Umgebung:
 ```bash
