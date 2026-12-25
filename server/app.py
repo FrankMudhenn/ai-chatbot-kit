@@ -108,12 +108,31 @@ class Session:
         self.device = ws.remote_address[0]  # bis das Gerät seinen Namen meldet
         self.audio = bytearray()            # nur im Arbeitsspeicher, nie auf Platte
         self.task: asyncio.Task | None = None
+        self.unduck_task: asyncio.Task | None = None
 
     def responder(self) -> ClaudeResponder:
         r = self.e.responders.get(self.device)
         if r is None:
             r = self.e.responders[self.device] = ClaudeResponder(self.e.claude, self.e.persona, self.e.memory, self.e.home)
         return r
+
+    def duck(self) -> None:
+        """Musik leiser, solange das Gerät zuhört und antwortet."""
+        if self.unduck_task and not self.unduck_task.done():
+            self.unduck_task.cancel()
+        if self.e.home:
+            asyncio.create_task(self.e.home.duck())
+
+    def schedule_unduck(self, delay: float) -> None:
+        if not self.e.home:
+            return
+        if self.unduck_task and not self.unduck_task.done():
+            self.unduck_task.cancel()
+
+        async def later():
+            await asyncio.sleep(delay)
+            await self.e.home.unduck()
+        self.unduck_task = asyncio.create_task(later())
 
     def cancel_reply(self) -> None:
         if self.task and not self.task.done():
@@ -251,6 +270,9 @@ class Session:
                 await send_json(self.ws, type="audio_end")
         finally:
             self.e.usage.record(turn)             # auch abgebrochene Antworten kosten Tokens
+            if not (asyncio.current_task() and asyncio.current_task().cancelling()):
+                # das Gerät spielt noch den Puffer ab (höchstens MAX_AHEAD_SECONDS voraus)
+                self.schedule_unduck(MAX_AHEAD_SECONDS + 1.0)
 
 
 async def _aiter(items):
@@ -292,8 +314,10 @@ async def handle(ws: ServerConnection) -> None:
             elif kind == "audio_start":
                 session.cancel_reply()            # Unterbrechen: neue Frage beendet die alte Antwort
                 session.audio.clear()
+                session.duck()
             elif kind == "audio_cancel":
                 session.audio.clear()             # zu kurz gedrückt, verwerfen
+                session.schedule_unduck(0)
             elif kind == "audio_end":
                 pcm = bytes(session.audio)
                 session.audio.clear()
@@ -305,6 +329,7 @@ async def handle(ws: ServerConnection) -> None:
         pass
     finally:
         session.cancel_reply()
+        session.schedule_unduck(0)
         log.info("Gerät getrennt: %s", peer)
 
 

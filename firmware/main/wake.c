@@ -15,6 +15,7 @@ static const char *TAG = "wake";
 
 #define SILENCE_MS     500      // so lange Stille nach dem Sprechen beendet die Frage
 #define NO_SPEECH_MS   4000     // so lange nach dem Aktivierungswort auf den Anfang warten
+#define MAX_LISTEN_MS  12000    // spätestens dann abschicken (z. B. wenn Musik die Pause überdeckt)
 #define WAKE_THRESHOLD 0.55f    // Erkennungsschwelle (Modell: 0,65); kleiner = empfindlicher, öfter Fehlalarm
 
 static const esp_afe_sr_iface_t *s_afe;
@@ -136,6 +137,9 @@ void wake_listen_start(int64_t now_ms)
 
 int wake_listen_poll(int64_t now_ms)
 {
+    if (now_ms - s_listen_start_ms > MAX_LISTEN_MS) {
+        return s_speech_seen ? 1 : 2;
+    }
     if (!s_speech_seen) {
         return (now_ms - s_listen_start_ms > NO_SPEECH_MS) ? 2 : 0;
     }

@@ -33,6 +33,7 @@ CONTROL = {
     "vorheriger": "media_previous_track",
 }
 VOLUME_STEP = 0.1
+DUCK_FACTOR = float(os.environ.get("DUCK_FACTOR", "0.2"))   # Musik beim Zuhören auf diesen Anteil
 
 
 class HomeAssistant:
@@ -51,6 +52,7 @@ class HomeAssistant:
             if not eid.startswith("media_player."):
                 raise ValueError(f"Player {eid}: nur media_player.* erlaubt")
         self._ma_entry: str | None = None             # config_entry_id von Music Assistant
+        self._ducked: dict[str, float] = {}           # Player -> Lautstärke vor dem Absenken
         self._client = httpx2.AsyncClient(
             base_url=os.environ["HA_URL"].rstrip("/"),
             headers={"Authorization": f"Bearer {os.environ['HA_TOKEN']}"},
@@ -194,6 +196,35 @@ class HomeAssistant:
             return "Home Assistant ist gerade nicht erreichbar.", True
         return f"Unbekanntes Werkzeug {name}.", True
 
+    # ---------- Musik beim Zuhören absenken ----------
+
+    async def duck(self) -> None:
+        """Laufende Musik leiser stellen, damit das Gerät die Frage und ihr Ende erkennt."""
+        for eid in self.players.values():
+            if eid in self._ducked:
+                continue
+            try:
+                st = await self._state(eid)
+                vol = st.get("attributes", {}).get("volume_level")
+                if st.get("state") != "playing" or not isinstance(vol, (int, float)) or vol <= 0:
+                    continue
+                self._ducked[eid] = vol
+                await self._call("media_player", "volume_set",
+                                 {"entity_id": eid, "volume_level": round(vol * DUCK_FACTOR, 2)})
+                log.info("Musik auf %s leiser (%d -> %d %%)", eid, round(vol * 100), round(vol * DUCK_FACTOR * 100))
+            except httpx2.HTTPError as e:
+                log.warning("Absenken auf %s fehlgeschlagen: %s", eid, type(e).__name__)
+
+    async def unduck(self) -> None:
+        """Alte Lautstärke wiederherstellen (außer der Nutzer hat sie inzwischen selbst gesetzt)."""
+        for eid, vol in list(self._ducked.items()):
+            self._ducked.pop(eid, None)
+            try:
+                await self._call("media_player", "volume_set", {"entity_id": eid, "volume_level": vol})
+                log.info("Musik auf %s wieder auf %d %%", eid, round(vol * 100))
+            except httpx2.HTTPError as e:
+                log.warning("Wiederherstellen auf %s fehlgeschlagen: %s", eid, type(e).__name__)
+
     # ---------- Umsetzung ----------
 
     def _player(self, args: dict) -> str | None:
@@ -261,10 +292,11 @@ class HomeAssistant:
         if not eid:
             return "Player unbekannt.", True
         pct, direction = args.get("prozent"), args.get("richtung")
+        original = self._ducked.pop(eid, None)        # gerade abgesenkt: vom Wert davor ausgehen und nicht zurückstellen
         if isinstance(pct, int) and not isinstance(pct, bool) and 0 <= pct <= 100:
             level = pct / 100
         elif direction in ("lauter", "leiser"):
-            current = (await self._state(eid)).get("attributes", {}).get("volume_level")
+            current = original if original is not None else (await self._state(eid)).get("attributes", {}).get("volume_level")
             if not isinstance(current, (int, float)):
                 return "Die aktuelle Lautstärke ist unbekannt, nenn einen Wert in Prozent.", True
             level = current + (VOLUME_STEP if direction == "lauter" else -VOLUME_STEP)
