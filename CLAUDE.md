@@ -14,6 +14,8 @@ Eigene Firmware und ein eigener Server im Heimnetz statt der mitgelieferten Soft
 
 Das Quellprojekt hatte zuletzt keine erkennbare Lizenz. Nur zum Nachschlagen verwenden, keinen Code übernehmen.
 
+Zweite Quelle: die Firmware von LAFVIN, ein angepasster Xiaozhi-Fork unter MIT-Lizenz, https://github.com/lafvintech/LAFVIN-AI-Chatbot (Branch `src`, Board `main/boards/lafvin-aichatbot/`). Sie bestätigt Pins, Display-Ausrichtung, ES7210 an 0x82 (8 Bit) und die LED an GPIO 48. Dort ist `AUDIO_INPUT_REFERENCE` gesetzt, der ES7210 nimmt also zusätzlich das Lautsprechersignal als Referenz für die Echounterdrückung auf. Wir schreiben trotzdem eigenen Code.
+
 ## Hardware
 - ESP32-S3 N16R8: 16 MB Flash, 8 MB Octal-PSRAM
 - LAFVIN AI Chatbot Shield
@@ -52,6 +54,7 @@ I2C-Adressen (7 Bit): ES8311 = 0x18, ES7210 = 0x41
 - GPIO 0 und 45 sind Strapping-Pins. Ihr Pegel beim Start beeinflusst das Booten.
 - Manche Codec-Treiber erwarten 8-Bit-I2C-Adressen (0x18 wird 0x30, 0x41 wird 0x82). Vorher in der Treiberdoku prüfen.
 - Lautstärke beim ersten Test niedrig einstellen.
+- Messwerte aus Etappe 2: Sprache aus etwa 30 cm Abstand ergibt bei 30 dB Mikrofonverstärkung rund -31 dBFS RMS, Spitzen um 20 %. Mikrofon L und R liefern praktisch dasselbe Signal, ein Kanal genügt. Der Testton mit 25 % Aussteuerung ist bei Lautstärke 100 nur mäßig laut. Die Standardkurve von esp_codec_dev (1..100 entspricht -49,5..0 dB) lässt die untere Hälfte fast unhörbar, die Kurve in Etappe 6 anpassen.
 - An GPIO 48 hängt neben PA_EN auch die WS2812-RGB-LED der Hauptplatine (am Gerät geprüft). Jeder Pegelwechsel an PA_EN ist für die LED ein Datenbit, und Daten an die LED schalten den Verstärker kurz. Deshalb die LED beim Start einmal ausschalten, PA_EN danach möglichst eingeschaltet lassen und über den ES8311 stumm schalten.
 
 ## Architektur [Vorschlag]
@@ -82,7 +85,7 @@ docs/       Protokoll und Messergebnisse
 Eine Etappe nach der anderen. Erst weitergehen, wenn der Nutzer den Test am Gerät bestätigt hat.
 
 1. ✅ **Hardware prüfen** (am Gerät bestätigt am 2026-12-25): I2C-Scan findet 0x18 und 0x41, das Display zeigt Text mit richtigen Farben und richtiger Ausrichtung, alle Tasten reagieren.
-2. **Ton:** Testton abspielen, danach 3 Sekunden aufnehmen und wiedergeben.
+2. ✅ **Ton** (am Gerät bestätigt am 2026-12-25): Testton abspielen, danach 3 Sekunden aufnehmen und wiedergeben.
 3. **Netz:** WLAN mit automatischem Wiederverbinden, WebSocket zum Server, Ton hin und zurück.
 4. **Gespräch:** Taste halten, sprechen, loslassen, Antwort hören. Noch kein Aktivierungswort.
 5. **Anzeige:** Zustände bereit, hört zu, denkt, spricht und Fehler.
