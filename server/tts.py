@@ -182,10 +182,23 @@ class ChainSynthesizer:
     def __init__(self, synths: list[tuple[str, Synthesizer]]) -> None:
         self._synths = synths
         self._blocked_until = [0.0] * len(synths)
+        self._over_budget = lambda: False
+        self._budget_logged = ""
+
+    def set_budget(self, over_budget) -> None:
+        """over_budget(): True, wenn das Tagesbudget für bezahlte Sprachausgabe verbraucht ist.
+        Dann spricht nur noch das letzte (lokale) Glied der Kette."""
+        self._over_budget = over_budget
 
     async def stream(self, text: str, turn=None) -> AsyncIterator[bytes]:
         last_error: Exception | None = None
+        over = self._over_budget()
+        if over and self._budget_logged != time.strftime("%Y-%m-%d"):
+            self._budget_logged = time.strftime("%Y-%m-%d")
+            log.warning("Tagesbudget für die Sprachausgabe verbraucht, bis Mitternacht nur lokal")
         for i, (name, synth) in enumerate(self._synths):
+            if over and i < len(self._synths) - 1:
+                continue
             if time.monotonic() < self._blocked_until[i]:
                 continue
             started = False

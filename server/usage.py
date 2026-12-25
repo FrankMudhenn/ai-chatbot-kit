@@ -75,6 +75,11 @@ class UsageLog:
                  "; ".join(parts), turn_usd * 100, today["turns"], today["usd"] * 100)
         self._save()
 
+    def usd_today(self, prefix: str) -> float:
+        """Kosten von heute (Ortszeit) für alle Modelle, deren Name mit prefix beginnt."""
+        today = self._days.get(time.strftime("%Y-%m-%d"), {})
+        return sum(cost(m, t) or 0.0 for m, t in today.get("models", {}).items() if m.startswith(prefix))
+
     def _save(self) -> None:
         tmp = self._path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self._days, indent=1, sort_keys=True))

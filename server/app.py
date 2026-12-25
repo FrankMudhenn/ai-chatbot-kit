@@ -61,6 +61,11 @@ class Engines:
         self.responders: dict[str, ClaudeResponder] = {}   # ein Gespräch je Gerät
         self.stt_lock = asyncio.Lock()                # eine Erkennung zur Zeit
         self.usage = UsageLog(BASE / "usage.json")
+        # Obergrenze für bezahlte Sprachausgabe je Tag, danach spricht Piper
+        limit = float(os.environ.get("TTS_DAILY_LIMIT_USD", "1.0"))
+        if isinstance(self.tts, tts.ChainSynthesizer):
+            self.tts.set_budget(lambda: self.usage.usd_today("gemini") >= limit)
+            log.info("Tagesbudget Sprachausgabe: %.2f USD", limit)
 
 
 ENGINES: Engines | None = None
