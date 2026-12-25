@@ -62,6 +62,9 @@ class Resampler24to16:
         return np.clip(out, -32768, 32767).astype(np.int16).tobytes()
 
 
+MAX_BLOCK_SECONDS = 1800
+
+
 class RateLimited(RuntimeError):
     """Kontingent ausgeschöpft (HTTP 429). retry_after: Sekunden bis zur Freigabe."""
 
@@ -98,16 +101,21 @@ class GeminiSynthesizer:
         body = {
             "model": self._model,
             "input": [{"type": "user_input", "content": [item]}],
-            "response_format": {"type": "audio", "mime_type": "audio/l16"},
+            "response_format": {"type": "audio"},
             "generation_config": {"speech_config": [{"voice": self._voice}]},
             "stream": True,
         }
+        # Die 3.8-Modelle brauchen den Typ ausdrücklich, ältere lehnen ihn ab und liefern
+        # ohne Angabe ohnehin audio/l16 mit 24 kHz (geprüft am 2026-12-25)
+        if self._model.startswith("gemini-3.8"):
+            body["response_format"]["mime_type"] = "audio/l16"
         headers = {"x-goog-api-key": self._key, "Content-Type": "application/json"}
         resampler = Resampler24to16()
         async with self._client.stream("POST", self.URL, headers=headers, json=body) as r:
             if r.status_code != 200:
                 detail = (await r.aread())[:400].decode(errors="replace")
                 if r.status_code == 429:
+                    log.warning("%s: HTTP 429: %s", self._model, " ".join(detail.split())[:300])
                     raise RateLimited(f"{self._model}: Kontingent ausgeschöpft", _retry_after(detail))
                 raise RuntimeError(f"Gemini-TTS {self._model} HTTP {r.status_code}: {detail[:200]}")
             async for line in r.aiter_lines():
@@ -122,6 +130,9 @@ class GeminiSynthesizer:
                     continue
                 delta = ev.get("delta") or {}
                 if ev.get("event_type") == "step.delta" and delta.get("type") == "audio" and delta.get("data"):
+                    mime = delta.get("mime_type", "audio/l16")
+                    if not mime.startswith("audio/l16") or delta.get("sample_rate", 24000) != 24000:
+                        raise RuntimeError(f"Gemini-TTS {self._model}: unerwartetes Format {mime} {delta.get('sample_rate')}")
                     out = resampler.process(base64.b64decode(delta["data"]))
                     if out:
                         yield out
@@ -186,8 +197,11 @@ class ChainSynthesizer:
             except asyncio.CancelledError:
                 raise
             except RateLimited as e:
-                self._blocked_until[i] = time.monotonic() + e.retry_after
-                log.warning("%s gesperrt für %.0f min, nehme die nächste Sprachausgabe", name, e.retry_after / 60)
+                # Googles Wartezeit stimmt nicht immer (Flash ging nach "3 h" schon nach 3 min
+                # wieder), deshalb höchstens 30 min sperren und dann neu probieren
+                wait = min(e.retry_after, MAX_BLOCK_SECONDS)
+                self._blocked_until[i] = time.monotonic() + wait
+                log.warning("%s gesperrt für %.0f min (Google nennt %.0f min), nehme die nächste Sprachausgabe", name, wait / 60, e.retry_after / 60)
                 last_error = e
             except Exception as e:
                 log.warning("Sprachausgabe %s fehlgeschlagen: %s", name, e)
@@ -203,6 +217,6 @@ def create(model_dir: Path) -> Synthesizer:
         log.info("Sprachausgabe nur lokal mit Piper")
         return piper
     # Reihenfolge: zuerst das günstige Modell; jedes hat ein eigenes Tageskontingent
-    models = os.environ.get("GEMINI_TTS_MODELS", "gemini-3.8-flash-lite-tts,gemini-3.8-flash-tts").split(",")
+    models = os.environ.get("GEMINI_TTS_MODELS", "gemini-3.8-flash-lite-tts,gemini-3.8-flash-tts,gemini-2.5-flash-preview-tts").split(",")
     chain = [(m.strip(), GeminiSynthesizer(m.strip())) for m in models if m.strip()]
     return ChainSynthesizer(chain + [("piper", piper)])
