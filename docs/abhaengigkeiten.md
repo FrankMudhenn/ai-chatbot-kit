@@ -16,7 +16,7 @@ ESP-SR steht unter einer abgewandelten MIT-Lizenz: Die Nutzung ist kostenlos, ab
 
 Genutzt wird das fertige Modell `wn9_computer_tts` (Aktivierungswort „Computer“). Es wurde mit synthetischen englischen Stimmen trainiert. Beim Flashen schreibt ESP-IDF es in die Partition `model` (siehe `firmware/partitions.csv`).
 
-Einstellungen in `firmware/main/wake.c`: ein Mikrofon, Erkennungsmodus `DET_MODE_95`, Schwelle 0,55 (Standard des Modells 0,65), Ende der Frage nach 0,5 s Stille. Mit zwei Mikrofonen, Geräuschunterdrückung und der Standardschwelle wurde das Wort am Gerät nur etwa in jedem zehnten Versuch erkannt.
+Einstellungen in `firmware/main/wake.c`: ein Mikrofon plus Lautsprecher-Referenz (Eingangsformat `MR`, Echounterdrückung an, Geräuschunterdrückung aus), Erkennungsmodus `DET_MODE_95`, Schwelle 0,55 (Standard des Modells 0,65), Ende der Frage nach 0,5 s Stille. Mit zwei Mikrofonen, Geräuschunterdrückung und der Standardschwelle wurde das Wort am Gerät nur etwa in jedem zehnten Versuch erkannt.
 
 ## Server
 Siehe `server/requirements.txt`. Die Lizenzen:

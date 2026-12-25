@@ -16,6 +16,6 @@ esp_err_t audio_init(i2c_master_bus_handle_t i2c_bus);
 // Lautstärke 0..100 (ES8311, 0,5 dB je Schritt, 100 = 0 dB)
 esp_err_t audio_set_volume(int volume);
 
-// Blockierend. frames = Stereo-Abtastpaare.
+// Blockierend. frames = Abtastpaare. Wiedergabe: L/R. Aufnahme: [Mikrofon, Lautsprecher-Referenz].
 esp_err_t audio_write(const int16_t *stereo, size_t frames);
 esp_err_t audio_read(int16_t *stereo, size_t frames);

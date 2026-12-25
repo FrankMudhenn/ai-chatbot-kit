@@ -59,17 +59,17 @@ esp_err_t wake_init(void)
         ESP_LOGE(TAG, "Modell für 'Computer' fehlt");
         return ESP_FAIL;
     }
-    // "M": ein Mikrofon. Die beiden Kanäle des ES7210 liefern praktisch dasselbe Signal
-    // (Etappe 2), eine Mehrmikrofon-Verarbeitung bringt deshalb nichts. Noch ohne
-    // Lautsprecher-Referenz, also ohne Echounterdrückung.
-    afe_config_t *cfg = afe_config_init("M", models, AFE_TYPE_FD, AFE_MODE_LOW_COST);
+    // "MR": ein Mikrofon und die Lautsprecher-Referenz. Mit der Echounterdrückung (AEC)
+    // hört er das Aktivierungswort auch, während er selbst spricht. Die beiden Mikrofonkanäle
+    // liefern praktisch dasselbe Signal (Etappe 2), deshalb nur eines.
+    afe_config_t *cfg = afe_config_init("MR", models, AFE_TYPE_FD, AFE_MODE_LOW_COST);
     if (!cfg) {
         return ESP_FAIL;
     }
     cfg->wakenet_init = true;
     cfg->wakenet_model_name = wn;
     cfg->wakenet_mode = DET_MODE_95;   // "aggressive"; DET_MODE_90 ist laut Header nur für WakeNet10
-    cfg->aec_init = false;
+    cfg->aec_init = true;
     cfg->ns_init = false;              // Geräuschunterdrückung kann die Erkennung verschlechtern
     cfg->vad_init = true;
     cfg->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
@@ -85,14 +85,14 @@ esp_err_t wake_init(void)
     s_feed_frames = s_afe->get_feed_chunksize(s_data);
     int ch = s_afe->get_feed_channel_num(s_data);
     ESP_LOGI(TAG, "ESP-SR bereit (%s), Block %d Frames, %d Kanal, Schwelle %.2f", wn, s_feed_frames, ch, WAKE_THRESHOLD);
-    if (ch != 1) {
+    if (ch != 2) {
         ESP_LOGE(TAG, "Unerwartete Kanalzahl %d", ch);
         return ESP_FAIL;
     }
     if (s_afe->set_wakenet_threshold(s_data, 1, WAKE_THRESHOLD) != 1) {
         ESP_LOGW(TAG, "Schwelle nicht gesetzt");
     }
-    s_feed_buf = heap_caps_malloc(s_feed_frames * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    s_feed_buf = heap_caps_malloc(s_feed_frames * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
     if (!s_feed_buf) {
         return ESP_ERR_NO_MEM;
     }
@@ -110,9 +110,7 @@ void wake_feed(const int16_t *stereo, int frames)
         if (n > frames) {
             n = frames;
         }
-        for (int i = 0; i < n; i++) {
-            s_feed_buf[s_feed_fill + i] = stereo[2 * i];   // linkes Mikrofon
-        }
+        memcpy(s_feed_buf + s_feed_fill * 2, stereo, n * 2 * sizeof(int16_t));   // [Mikrofon, Referenz]
         s_feed_fill += n;
         stereo += n * 2;
         frames -= n;

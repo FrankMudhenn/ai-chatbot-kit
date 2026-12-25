@@ -128,7 +128,7 @@ static void mic_task(void *arg)
             continue;
         }
         for (int i = 0; i < CHUNK_FRAMES; i++) {
-            mono[i] = stereo[2 * i];   // Mikrofon L, R ist praktisch gleich (Etappe 2)
+            mono[i] = stereo[2 * i];   // Kanal 0: Mikrofon (Kanal 1 ist die Lautsprecher-Referenz)
         }
         net_send_audio(mono, CHUNK_FRAMES);
         s_rec_frames += CHUNK_FRAMES;
@@ -419,9 +419,9 @@ void app_main(void)
             }
         }
 
-        // Aktivierungswort: nur im Ruhezustand (ohne Echounterdrückung hört er sich sonst selbst)
+        // Aktivierungswort: auch während er denkt oder spricht (Echounterdrückung), dann unterbricht es
         if (wake_take_detected()) {
-            if (s_state == ST_IDLE && net_is_connected()) {
+            if (s_state != ST_RECORDING && net_is_connected()) {
                 err_until = 0;
                 ui_clear_text();
                 start_recording(false);       // das Wort selbst nicht mitschicken

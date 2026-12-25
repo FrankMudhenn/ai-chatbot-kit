@@ -2,6 +2,7 @@
 
 #include "board.h"
 #include "driver/i2s_std.h"
+#include "driver/i2s_tdm.h"
 #include "esp_check.h"
 #include "esp_codec_dev.h"
 #include "esp_codec_dev_defaults.h"
@@ -75,7 +76,23 @@ static esp_err_t i2s_init(i2s_chan_handle_t *tx, i2s_chan_handle_t *rx)
         },
     };
     ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(*tx, &std), TAG, "I2S TX");
-    ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(*rx, &std), TAG, "I2S RX");
+
+    // Aufnahme im TDM-Modus: Der ES7210 liefert 4 Kanäle, Kanal 0 ist das Mikrofon,
+    // Kanal 1 das Lautsprechersignal als Referenz für die Echounterdrückung
+    // (Belegung wie in der Firmware von LAFVIN). esp_codec_dev stellt Takt und Slots beim Öffnen passend ein.
+    i2s_tdm_config_t tdm = {
+        .clk_cfg = I2S_TDM_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE),
+        .slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO,
+                                                        I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3),
+        .gpio_cfg = {
+            .mclk = BOARD_I2S_MCLK,
+            .bclk = BOARD_I2S_BCLK,
+            .ws = BOARD_I2S_WS,
+            .dout = I2S_GPIO_UNUSED,
+            .din = BOARD_I2S_DIN,
+        },
+    };
+    ESP_RETURN_ON_ERROR(i2s_channel_init_tdm_mode(*rx, &tdm), TAG, "I2S RX");
     return ESP_OK;
 }
 
@@ -114,12 +131,12 @@ esp_err_t audio_init(i2c_master_bus_handle_t i2c_bus)
     };
     s_out = esp_codec_dev_new(&out_cfg);
 
-    // Aufnahme: ES7210, Mikrofon 1 und 2 auf den linken und rechten Kanal.
+    // Aufnahme: ES7210 mit allen vier Eingängen (ab drei schaltet der Treiber auf TDM).
     audio_codec_i2c_cfg_t in_i2c = {.port = 0, .addr = ES7210_ADDR_8BIT, .bus_handle = i2c_bus};
     const audio_codec_ctrl_if_t *in_ctrl = audio_codec_new_i2c_ctrl(&in_i2c);
     es7210_codec_cfg_t es7210 = {
         .ctrl_if = in_ctrl,
-        .mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2,
+        .mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2 | ES7210_SEL_MIC3 | ES7210_SEL_MIC4,
     };
     const audio_codec_if_t *in_codec = es7210_codec_new(&es7210);
     ESP_RETURN_ON_FALSE(in_ctrl && in_codec, ESP_FAIL, TAG, "ES7210 nicht erreichbar");
@@ -137,13 +154,20 @@ esp_err_t audio_init(i2c_master_bus_handle_t i2c_bus)
         .bits_per_sample = 16,
     };
     ESP_RETURN_ON_FALSE(esp_codec_dev_open(s_out, &fs) == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "ES8311 öffnen");
-    ESP_RETURN_ON_FALSE(esp_codec_dev_open(s_in, &fs) == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "ES7210 öffnen");
+    esp_codec_dev_sample_info_t in_fs = {
+        .sample_rate = AUDIO_SAMPLE_RATE,
+        .channel = 4,
+        .channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1),
+        .bits_per_sample = 16,
+    };
+    ESP_RETURN_ON_FALSE(esp_codec_dev_open(s_in, &in_fs) == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "ES7210 öffnen");
     set_volume_curve();   // erst nach dem Öffnen möglich
-    esp_codec_dev_set_in_gain(s_in, MIC_GAIN_DB);
+    // Verstärkung nur für das Mikrofon, die Referenz bleibt auf dem Standardwert
+    esp_codec_dev_set_in_channel_gain(s_in, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), MIC_GAIN_DB);
 
     // Verstärker einmal einschalten und anlassen (siehe board.h zur LED)
     gpio_set_level(BOARD_PA_EN, BOARD_PA_ON);
-    ESP_LOGI(TAG, "Audio bereit: %d Hz, 16 Bit, Stereo, Mikrofonverstärkung %.0f dB",
+    ESP_LOGI(TAG, "Audio bereit: %d Hz, 16 Bit, Aufnahme Mikrofon + Referenz, Mikrofonverstärkung %.0f dB",
              AUDIO_SAMPLE_RATE, MIC_GAIN_DB);
     return ESP_OK;
 }
