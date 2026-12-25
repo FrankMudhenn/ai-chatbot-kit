@@ -23,6 +23,8 @@ Binäre Nachrichten: PCM, 16 Bit signed little-endian, mono, 16 kHz. In beide Ri
 | Server → Gerät | `{"type":"state","state":"thinking"}` | Server erkennt und überlegt |
 | Server → Gerät | `{"type":"transcript","text":"..."}` | erkannte Frage, für die Anzeige |
 | Server → Gerät | `{"type":"state","state":"speaking"}` | der erste Ton der Antwort folgt |
+| Server → Gerät | `{"type":"reply","text":"..."}` | nächster Satz der Antwort, für die Anzeige (kommt vor dem Ton, das Gerät zeigt ihn im Sprechtempo) |
+| Server → Gerät | `{"type":"error","message":"..."}` | Fehler auf dem Server, kurz für die Anzeige |
 | Server → Gerät | `{"type":"audio_end"}` | der Server hat seinen Ton vollständig gesendet |
 
 Unbekannte Nachrichtentypen werden auf beiden Seiten ignoriert.

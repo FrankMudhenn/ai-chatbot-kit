@@ -66,6 +66,14 @@ static void handle_text(const char *text)
             if (cJSON_IsString(text)) {
                 post_text(NET_EV_TRANSCRIPT, 0, text->valuestring);
             }
+        } else if (strcmp(type->valuestring, "reply") == 0) {
+            const cJSON *text = cJSON_GetObjectItemCaseSensitive(root, "text");
+            if (cJSON_IsString(text)) {
+                post_text(NET_EV_REPLY, 0, text->valuestring);
+            }
+        } else if (strcmp(type->valuestring, "error") == 0) {
+            const cJSON *text = cJSON_GetObjectItemCaseSensitive(root, "message");
+            post_text(NET_EV_ERROR, 0, cJSON_IsString(text) ? text->valuestring : "");
         } else if (strcmp(type->valuestring, "state") == 0) {
             const cJSON *st = cJSON_GetObjectItemCaseSensitive(root, "state");
             if (cJSON_IsString(st) && strcmp(st->valuestring, "speaking") == 0) {

@@ -21,6 +21,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from llm import ClaudeResponder
+from memory import Memory
 import stt
 from text import SentenceSplitter
 import tts
@@ -51,7 +52,9 @@ class Engines:
         self.stt = stt.create(BASE / "models")
         self.tts = tts.create(BASE / "models" / "piper")
         self.claude = anthropic.AsyncAnthropic()      # liest ANTHROPIC_API_KEY
-        self.system_prompt = (BASE / "persona.txt").read_text(encoding="utf-8").strip()
+        self.persona = (BASE / "persona.txt").read_text(encoding="utf-8").strip()
+        self.memory = Memory(BASE / "memory.json")
+        self.responders: dict[str, ClaudeResponder] = {}   # ein Gespräch je Gerät
         self.stt_lock = asyncio.Lock()                # eine Erkennung zur Zeit
         self.usage = UsageLog(BASE / "usage.json")
 
@@ -81,9 +84,15 @@ class Session:
     def __init__(self, ws: ServerConnection, engines: Engines) -> None:
         self.ws = ws
         self.e = engines
-        self.responder = ClaudeResponder(engines.claude, engines.system_prompt)
+        self.device = ws.remote_address[0]  # bis das Gerät seinen Namen meldet
         self.audio = bytearray()            # nur im Arbeitsspeicher, nie auf Platte
         self.task: asyncio.Task | None = None
+
+    def responder(self) -> ClaudeResponder:
+        r = self.e.responders.get(self.device)
+        if r is None:
+            r = self.e.responders[self.device] = ClaudeResponder(self.e.claude, self.e.persona, self.e.memory)
+        return r
 
     def cancel_reply(self) -> None:
         if self.task and not self.task.done():
@@ -140,7 +149,7 @@ class Session:
             async def produce_text() -> None:
                 splitter = SentenceSplitter()
                 try:
-                    async for piece in self.responder.reply(text, turn):
+                    async for piece in self.responder().reply(text, turn):
                         for s in splitter.feed(piece):
                             await sentences.put(s)
                     for s in splitter.flush():
@@ -172,6 +181,7 @@ class Session:
                 pending: list[str] = []
                 try:
                     while (s := await sentences.get()) is not None:
+                        await send_json(self.ws, type="reply", text=s)   # für die Anzeige
                         if first:
                             start_segment(s)
                             first = False
@@ -214,6 +224,7 @@ class Session:
         except Exception:
             log.exception("Fehler bei der Antwort")
             try:
+                await send_json(self.ws, type="error", message="SERVERFEHLER")
                 await self.speak_fixed(PHRASE_ERROR, turn)
             except Exception:
                 await send_json(self.ws, type="audio_end")
@@ -249,6 +260,8 @@ async def handle(ws: ServerConnection) -> None:
             kind = data.get("type")
             if kind == "hello":
                 log.info("Gerät meldet sich: %s", data.get("device"))
+                if isinstance(data.get("device"), str) and data["device"]:
+                    session.device = data["device"][:64]
             elif kind == "ping":
                 await send_json(ws, type="pong", t=data.get("t"))
             elif kind == "audio_start":

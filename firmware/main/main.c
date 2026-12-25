@@ -1,8 +1,10 @@
-// Etappe 4: Gespräch.
+// Sprachassistent (Etappe 5: Anzeige).
 // BOOT halten und sprechen, loslassen: Der Server erkennt die Frage, fragt Claude
 // und schickt die gesprochene Antwort zurück. BOOT während der Antwort unterbricht sie.
-// UP/DOWN: Lautstärke.
+// UP oder DOWN halten: sprechen (BOOT geht auch). UP/DOWN kurz tippen: Lautstärke.
+// Der Bildschirm zeigt Zustand, Pegel, Frage und Antwort (ui.c).
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "audio.h"
@@ -19,6 +21,7 @@
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "net.h"
+#include "ui.h"
 #include "wifi.h"
 
 static const char *TAG = "assistent";
@@ -33,8 +36,9 @@ static const char *TAG = "assistent";
 #define VOLUME_STEP      10
 #define PING_MS          5000
 
-#define S 2
-#define LINE_CHARS 26                                   // Zeichen je Zeile bei Schriftgröße 2
+#define HOLD_MS          300                            // ab so langem Halten beginnt die Aufnahme
+#define PREROLL_CHUNKS   20                             // 400 ms Ton vor dem Aufnahmebeginn mitschicken
+#define ERROR_SHOW_MS    5000                           // so lange bleibt eine vorübergehende Fehlermeldung stehen
 
 typedef enum { ST_IDLE, ST_RECORDING, ST_WAITING, ST_PLAYING } state_t;
 
@@ -44,6 +48,22 @@ static volatile int s_rec_frames;
 static volatile bool s_server_done;         // audio_end vom Server erhalten
 static StreamBufferHandle_t s_rx_audio;
 static QueueHandle_t s_ui_q;                // Zustandswechsel für die Anzeige
+static volatile bool s_send_preroll;        // beim nächsten Aufnahmeblock zuerst den Vorlauf senden
+static volatile int s_mic_level;            // 0..100, für die Anzeige
+static volatile int s_out_level;
+
+// Pegel eines Blocks als 0..100, linear in dB zwischen floor_db und top_db
+static int level_of(const int16_t *x, int n, int step, float floor_db, float top_db)
+{
+    int64_t sum = 0;
+    for (int i = 0; i < n; i += step) {
+        sum += (int32_t)x[i] * x[i];
+    }
+    float rms = sqrtf((float)sum / (n / step)) / 32768.0f;
+    float db = 20.0f * log10f(rms + 1e-6f);
+    int v = (int)((db - floor_db) * 100.0f / (top_db - floor_db));
+    return v < 0 ? 0 : (v > 100 ? 100 : v);
+}
 
 static void set_state(state_t st)
 {
@@ -57,10 +77,23 @@ static void mic_task(void *arg)
 {
     static int16_t stereo[CHUNK_FRAMES * 2];
     static int16_t mono[CHUNK_FRAMES];
+    static int16_t ring[PREROLL_CHUNKS][CHUNK_FRAMES];   // die letzten 400 ms vor der Aufnahme
+    int ring_pos = 0;
     while (true) {
         audio_read(stereo, CHUNK_FRAMES);
         if (s_state != ST_RECORDING) {
+            for (int i = 0; i < CHUNK_FRAMES; i++) {
+                ring[ring_pos][i] = stereo[2 * i];
+            }
+            ring_pos = (ring_pos + 1) % PREROLL_CHUNKS;
             continue;
+        }
+        if (s_send_preroll) {
+            s_send_preroll = false;
+            for (int k = 0; k < PREROLL_CHUNKS; k++) {
+                net_send_audio(ring[(ring_pos + k) % PREROLL_CHUNKS], CHUNK_FRAMES);
+            }
+            s_rec_frames += PREROLL_CHUNKS * CHUNK_FRAMES;
         }
         if (s_stop_requested || s_rec_frames >= AUDIO_SAMPLE_RATE * MAX_REC_SECONDS) {
             if (s_rec_frames < MIN_REC_FRAMES) {
@@ -81,6 +114,7 @@ static void mic_task(void *arg)
         }
         net_send_audio(mono, CHUNK_FRAMES);
         s_rec_frames += CHUNK_FRAMES;
+        s_mic_level = level_of(mono, CHUNK_FRAMES, 1, -55.0f, -20.0f);
     }
 }
 
@@ -135,98 +169,9 @@ static void playback_task(void *arg)
         if (carry) {
             buf[0] = buf[n - 1];
         }
+        s_out_level = level_of(stereo, samples * 2, 2, -45.0f, -10.0f);
         audio_write(stereo, samples);
     }
-}
-
-// ---------- Anzeige ----------
-
-static void show_line(int y, const char *text, uint16_t color, int scale)
-{
-    display_fill_rect(0, y, display_width(), 7 * scale, COLOR_BLACK);
-    display_text(4, y, text, color, COLOR_BLACK, scale);
-}
-
-static void show_state(state_t st)
-{
-    static const char *names[] = {"BEREIT", "HOERE ZU", "DENKE...", "SPRICHT"};
-    static const uint16_t colors[] = {COLOR_GREEN, COLOR_RED, COLOR_YELLOW, COLOR_WHITE};
-    show_line(28, names[st], colors[st], 3);
-}
-
-// UTF-8 auf die Zeichen der eigenen Schrift abbilden (ä -> AE usw.).
-static void fold_ascii(const char *in, char *out, size_t size)
-{
-    size_t o = 0;
-    for (const unsigned char *p = (const unsigned char *)in; *p && o + 3 < size; p++) {
-        if (*p < 0x80) {
-            out[o++] = (char)*p;
-            continue;
-        }
-        const char *rep = "?";
-        if (p[0] == 0xC3 && p[1]) {
-            switch (p[1]) {
-            case 0xA4: case 0x84: rep = "AE"; break;
-            case 0xB6: case 0x96: rep = "OE"; break;
-            case 0xBC: case 0x9C: rep = "UE"; break;
-            case 0x9F: rep = "SS"; break;
-            default: break;
-            }
-            p++;
-        } else {
-            while ((p[1] & 0xC0) == 0x80) {   // restliche Bytes des Zeichens überspringen
-                p++;
-            }
-        }
-        for (; *rep && o + 1 < size; rep++) {
-            out[o++] = *rep;
-        }
-    }
-    out[o] = '\0';
-}
-
-// Erkannte Frage auf bis zu 3 Zeilen umbrechen
-static void show_transcript(const char *utf8)
-{
-    char text[NET_TEXT_MAX * 2];
-    fold_ascii(utf8, text, sizeof(text));
-    const char *p = text;
-    for (int line = 0; line < 3; line++) {
-        char buf[LINE_CHARS + 1] = "";
-        while (*p == ' ') {
-            p++;
-        }
-        size_t len = strlen(p);
-        size_t take = len > LINE_CHARS ? LINE_CHARS : len;
-        if (len > LINE_CHARS) {
-            size_t cut = take;
-            while (cut > 0 && p[cut] != ' ') {
-                cut--;
-            }
-            if (cut > 0) {
-                take = cut;
-            }
-        }
-        memcpy(buf, p, take);
-        buf[take] = '\0';
-        p += take;
-        show_line(64 + line * 22, buf, COLOR_WHITE, S);
-    }
-}
-
-static void show_status(int ping_ms, int volume)
-{
-    char line[48];
-    if (!wifi_is_connected()) {
-        snprintf(line, sizeof(line), "WLAN: SUCHE...");
-    } else if (!net_is_connected()) {
-        snprintf(line, sizeof(line), "WLAN %d  SERVER: AUS", wifi_rssi());
-    } else {
-        snprintf(line, sizeof(line), "WLAN %d  PING %d MS", wifi_rssi(), ping_ms);
-    }
-    show_line(152, line, net_is_connected() ? COLOR_GRAY : COLOR_RED, S);
-    snprintf(line, sizeof(line), "LAUTSTAERKE: %d", volume);
-    show_line(174, line, COLOR_GRAY, S);
 }
 
 // ---------- Start ----------
@@ -254,19 +199,50 @@ static void start_recording(void)
     xStreamBufferReset(s_rx_audio);
     s_stop_requested = false;
     s_rec_frames = 0;
-    net_send_json("{\"type\":\"audio_start\"}");   // beendet auf dem Server auch eine laufende Antwort
+    net_send_json("{\"type\":\"audio_start\"}");
+    s_send_preroll = true;   // beendet auf dem Server auch eine laufende Antwort
     set_state(ST_RECORDING);
+}
+
+// Was die Anzeige gerade zeigen soll: Verbindungsfehler gehen vor, im Ruhezustand
+// auch eine vorübergehende Fehlermeldung, sonst der Zustand des Ablaufs.
+static ui_mode_t desired_mode(state_t st, const char **detail, const char *err, int64_t err_until, int64_t now)
+{
+    static bool ever_online;     // vor der ersten Verbindung ist "nicht verbunden" kein Fehler
+    *detail = NULL;
+    if (wifi_is_connected() && net_is_connected()) {
+        ever_online = true;
+    }
+    if (!wifi_is_connected()) {
+        *detail = ever_online ? "KEIN WLAN" : "VERBINDE WLAN";
+        return ever_online ? UI_ERROR : UI_THINKING;
+    }
+    if (!net_is_connected()) {
+        *detail = ever_online ? "SERVER WEG" : "VERBINDE SERVER";
+        return ever_online ? UI_ERROR : UI_THINKING;
+    }
+    switch (st) {
+    case ST_RECORDING: return UI_LISTENING;
+    case ST_WAITING:   return UI_THINKING;
+    case ST_PLAYING:   return UI_SPEAKING;
+    case ST_IDLE:
+    default:
+        if (now < err_until) {
+            *detail = err;
+            return UI_ERROR;
+        }
+        return UI_READY;
+    }
 }
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Etappe 4: Gespräch");
+    ESP_LOGI(TAG, "Etappe 5: Anzeige");
     ESP_ERROR_CHECK(display_init());
-    display_text(4, 4, "SPRACHASSISTENT", COLOR_WHITE, COLOR_BLACK, S);
-    show_line(28, "START...", COLOR_YELLOW, 3);
+    ui_init();
 
     if (audio_init(i2c_init()) != ESP_OK) {
-        show_line(28, "AUDIOFEHLER", COLOR_RED, 3);
+        ui_set_mode(UI_ERROR, "AUDIO");
         return;
     }
     int volume = VOLUME_START;
@@ -274,10 +250,10 @@ void app_main(void)
 
     s_ui_q = xQueueCreate(8, sizeof(state_t));
     s_rx_audio = xStreamBufferCreateWithCaps(RX_BUF_BYTES, 1, MALLOC_CAP_SPIRAM);
-    QueueHandle_t net_q = xQueueCreate(8, sizeof(net_event_t));
+    QueueHandle_t net_q = xQueueCreate(16, sizeof(net_event_t));
     QueueHandle_t btn_q = xQueueCreate(8, sizeof(button_event_t));
     if (!s_ui_q || !s_rx_audio || !net_q || !btn_q) {
-        show_line(28, "KEIN SPEICHER", COLOR_RED, 3);
+        ui_set_mode(UI_ERROR, "KEIN SPEICHER");
         return;
     }
 
@@ -289,11 +265,16 @@ void app_main(void)
     xTaskCreate(playback_task, "play", 4096, NULL, 7, NULL);
     buttons_start(btn_q);
 
-    show_state(ST_IDLE);
-    show_line(222, "BOOT HALTEN = SPRECHEN", COLOR_GRAY, S);
-
+    static net_event_t ev;            // static: zu groß für den Stack der Hauptschleife
+    static char err_text[24] = "";
+    int64_t err_until = 0;
+    ui_mode_t shown = (ui_mode_t)-1;
+    const char *shown_detail = NULL;
     int ping_ms = -1;
     int64_t next_ping = 0, next_status = 0, wait_since = 0;
+    int held_btn = -1;                // gedrückte Taste, -1 = keine
+    int64_t held_since = 0, rec_started_at = -1;
+
     while (true) {
         int64_t now = esp_timer_get_time() / 1000;
         if (!net_started && wifi_is_connected()) {
@@ -303,25 +284,38 @@ void app_main(void)
 
         button_event_t b;
         if (xQueueReceive(btn_q, &b, pdMS_TO_TICKS(20))) {
-            if (b.id == BTN_BOOT && b.pressed) {
-                if (!net_is_connected()) {
-                    ESP_LOGW(TAG, "Kein Server, BOOT ignoriert");
-                } else if (s_state != ST_RECORDING) {
-                    start_recording();
+            if (b.pressed) {
+                if (held_btn < 0) {
+                    held_btn = b.id;
+                    held_since = now;
                 }
-            } else if (b.id == BTN_BOOT && !b.pressed) {
+            } else if ((int)b.id == held_btn) {
                 if (s_state == ST_RECORDING) {
-                    s_stop_requested = true;
+                    s_stop_requested = true;              // losgelassen: Frage abschicken
+                } else if (now - held_since < HOLD_MS && b.id != BTN_BOOT) {
+                    volume += (b.id == BTN_UP) ? VOLUME_STEP : -VOLUME_STEP;   // kurz getippt
+                    volume = volume < 0 ? 0 : (volume > 100 ? 100 : volume);
+                    audio_set_volume(volume);
+                    next_status = 0;
                 }
-            } else if (b.pressed) {
-                volume += (b.id == BTN_UP) ? VOLUME_STEP : -VOLUME_STEP;
-                volume = volume < 0 ? 0 : (volume > 100 ? 100 : volume);
-                audio_set_volume(volume);
-                next_status = 0;
+                held_btn = -1;
+            }
+        }
+        // Lange genug gehalten: Aufnahme beginnen (unterbricht auch eine laufende Antwort)
+        // (rec_started_at: je Tastendruck nur eine Aufnahme, auch wenn die nach 30 s endet)
+        if (held_btn >= 0 && s_state != ST_RECORDING && rec_started_at != held_since
+            && now - held_since >= HOLD_MS) {
+            if (!net_is_connected()) {
+                ESP_LOGW(TAG, "Kein Server, Taste ignoriert");
+                held_btn = -1;
+            } else {
+                err_until = 0;
+                ui_clear_text();
+                start_recording();
+                rec_started_at = held_since;
             }
         }
 
-        net_event_t ev;
         while (xQueueReceive(net_q, &ev, 0)) {
             switch (ev.kind) {
             case NET_EV_CONNECTED:
@@ -341,7 +335,15 @@ void app_main(void)
                 ping_ms = ev.value;
                 break;
             case NET_EV_TRANSCRIPT:
-                show_transcript(ev.text);
+                ui_add_question(ev.text);
+                break;
+            case NET_EV_REPLY:
+                ui_append_answer(ev.text);
+                break;
+            case NET_EV_ERROR:
+                ESP_LOGW(TAG, "Server meldet Fehler: %s", ev.text);
+                strlcpy(err_text, ev.text[0] ? ev.text : "SERVERFEHLER", sizeof(err_text));
+                err_until = now + ERROR_SHOW_MS;
                 break;
             case NET_EV_SPEAKING:
                 break;
@@ -351,25 +353,33 @@ void app_main(void)
 
         state_t st;
         while (xQueueReceive(s_ui_q, &st, 0)) {
-            show_state(st);
-            if (st == ST_RECORDING) {
-                show_transcript("");
-            }
             wait_since = (st == ST_WAITING) ? now : 0;
         }
         if (wait_since && s_state == ST_WAITING && now - wait_since > WAIT_TIMEOUT_MS) {
             ESP_LOGW(TAG, "Keine Antwort vom Server");
-            show_transcript("KEINE ANTWORT VOM SERVER");
+            strlcpy(err_text, "KEINE ANTWORT", sizeof(err_text));
+            err_until = now + ERROR_SHOW_MS;
             set_state(ST_IDLE);
             wait_since = 0;
         }
+
+        // Anzeige nachführen
+        const char *detail;
+        ui_mode_t mode = desired_mode(s_state, &detail, err_text, err_until, now);
+        if (mode != shown || detail != shown_detail) {
+            ui_set_mode(mode, detail);
+            shown = mode;
+            shown_detail = detail;
+        }
+        ui_set_level(mode == UI_LISTENING ? s_mic_level : s_out_level);
+        ui_tick();
 
         if (net_is_connected() && now >= next_ping && s_state == ST_IDLE) {
             net_send_ping();
             next_ping = now + PING_MS;
         }
         if (now >= next_status) {
-            show_status(ping_ms, volume);
+            ui_set_status(wifi_is_connected(), wifi_rssi(), net_is_connected(), ping_ms, volume);
             next_status = now + 1000;
         }
     }

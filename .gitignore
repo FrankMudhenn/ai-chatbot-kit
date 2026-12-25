@@ -21,6 +21,7 @@ venv/
 # Modelle und Aufnahmen
 server/models/
 server/usage.json
+server/memory.json
 *.onnx
 *.onnx.json
 *.wav

@@ -18,9 +18,11 @@ typedef enum {
     NET_EV_PONG,           // value = Umlaufzeit in ms
     NET_EV_TRANSCRIPT,     // text = erkannte Frage
     NET_EV_SPEAKING,       // Server beginnt mit der Antwort
+    NET_EV_REPLY,          // text = nächster Satz der Antwort
+    NET_EV_ERROR,          // text = Fehlermeldung des Servers
 } net_event_kind_t;
 
-#define NET_TEXT_MAX 160
+#define NET_TEXT_MAX 400
 
 typedef struct {
     net_event_kind_t kind;
