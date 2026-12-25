@@ -297,7 +297,7 @@ class HomeAssistant:
         if not eid:
             return "Player unbekannt.", True
         pct, direction = args.get("prozent"), args.get("richtung")
-        original = self._ducked.pop(eid, None)        # gerade abgesenkt: vom Wert davor ausgehen und nicht zurückstellen
+        original = self._ducked.get(eid)              # gerade abgesenkt: vom Wert davor ausgehen
         if isinstance(pct, int) and not isinstance(pct, bool) and 0 <= pct <= 100:
             level = pct / 100
         elif direction in ("lauter", "leiser"):
@@ -310,6 +310,10 @@ class HomeAssistant:
         else:
             return "Prozent (0 bis 100) oder Richtung angeben.", True
         level = min(1.0, max(0.0, round(level, 2)))
+        if original is not None:
+            # Während er antwortet, bleibt die Musik leise; der neue Wert gilt nach der Antwort
+            self._ducked[eid] = level
+            return f"Lautstärke {round(level * 100)} Prozent, gilt nach deiner Antwort.", False
         await self._call("media_player", "volume_set", {"entity_id": eid, "volume_level": level})
         return f"Lautstärke {round(level * 100)} Prozent.", False
 
