@@ -79,7 +79,8 @@ class ClaudeResponder:
         self._start_conversation_if_needed()
         self._trim()
         mark = len(self._messages)
-        self._messages.append({"role": "user", "content": user_text})
+        # Uhrzeit vor jede Frage: so weiß Claude immer, wann es ist, ohne den Systemtext zu ändern
+        self._messages.append({"role": "user", "content": f"[{_now_text()}] {user_text}"})
         done = False
         try:
             async for text in self._run(turn):
@@ -149,6 +150,17 @@ class ClaudeResponder:
             yield " "                                 # Satzgrenze zwischen Text vor und nach dem Werkzeug
         log.warning("Zu viele Werkzeugrunden, abgebrochen")
         raise _Rollback()
+
+
+WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
+          "September", "Oktober", "November", "Dezember"]
+
+
+def _now_text() -> str:
+    """Ortszeit des Servers (Zeitzone über TZ oder das System), z. B. 'Freitag, 25. Dezember 2026, 05:50 Uhr'."""
+    t = time.localtime()
+    return f"{WEEKDAYS[t.tm_wday]}, {t.tm_mday}. {MONTHS[t.tm_mon - 1]} {t.tm_year}, {t.tm_hour:02d}:{t.tm_min:02d} Uhr"
 
 
 class _Rollback(Exception):

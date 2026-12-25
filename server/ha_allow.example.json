@@ -8,5 +8,6 @@
     "Wohnzimmer": "media_player.beispiel_wohnzimmer",
     "Haus": "media_player.beispiel_haus"
   },
-  "standard_player": "Wohnzimmer"
+  "standard_player": "Wohnzimmer",
+  "wetter": "weather.beispiel_zuhause"
 }

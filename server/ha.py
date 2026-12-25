@@ -9,6 +9,7 @@ Aktionen laut Doku von Home Assistant (geprüft am 2026-12-25):
 - music_assistant.play_media: media_id, media_type, artist, enqueue, radio_mode, shuffle
 - music_assistant.get_queue (Ziel entity_id, limit, offset) und get_library
   (config_entry_id, media_type, limit), beide nur lesend, Antwort über ?return_response
+- weather.get_forecasts (Ziel entity_id, type daily/hourly), nur lesend
 - media_player: media_play, media_pause, media_stop, media_next_track,
   media_previous_track, volume_set (volume_level 0..1)
 """
@@ -40,9 +41,12 @@ class HomeAssistant:
         self.lights: dict[str, str] = cfg.get("lichter", {})
         self.players: dict[str, str] = cfg.get("player", {})
         self.default_player: str = cfg.get("standard_player") or next(iter(self.players), "")
+        self.weather: str = cfg.get("wetter", "")
         for eid in list(self.lights.values()):
             if eid.split(".")[0] not in ("switch", "light"):
                 raise ValueError(f"Licht {eid}: nur switch.* oder light.* erlaubt")
+        if self.weather and not self.weather.startswith("weather."):
+            raise ValueError(f"Wetter {self.weather}: nur weather.* erlaubt")
         for eid in self.players.values():
             if not eid.startswith("media_player."):
                 raise ValueError(f"Player {eid}: nur media_player.* erlaubt")
@@ -141,6 +145,13 @@ class HomeAssistant:
                     "eager_input_streaming": True,
                 },
             ]
+        if self.weather:
+            tools.append({
+                "name": "wetter",
+                "description": "Aktuelles Wetter vor Ort und Vorhersage für die nächsten Stunden und Tage.",
+                "input_schema": {"type": "object", "properties": {}},
+                "eager_input_streaming": True,
+            })
         tools.append({
             "name": "geraete_status",
             "description": "Zeigt, welche Lichter an sind und was auf welchem Player läuft.",
@@ -151,7 +162,7 @@ class HomeAssistant:
 
     def handles(self, name: str) -> bool:
         return name in ("licht_schalten", "musik_abspielen", "musik_steuern", "musik_lautstaerke", "geraete_status",
-                        "musik_warteschlange", "playlists_auflisten")
+                        "musik_warteschlange", "playlists_auflisten", "wetter")
 
     async def run_tool(self, name: str, args: object) -> tuple[str, bool]:
         """Führt ein Werkzeug aus. Liefert (Ergebnistext, is_error). Prüft die Eingabe selbst,
@@ -173,6 +184,8 @@ class HomeAssistant:
                 return await self._queue(args)
             if name == "playlists_auflisten":
                 return await self._playlists()
+            if name == "wetter" and self.weather:
+                return await self._weather()
         except httpx2.HTTPStatusError as e:
             log.warning("Home Assistant meldet %s bei %s", e.response.status_code, name)
             return f"Home Assistant meldet einen Fehler ({e.response.status_code}): {e.response.text[:200]}", True
@@ -303,6 +316,51 @@ class HomeAssistant:
                                          {"config_entry_id": entry, "media_type": "playlist", "limit": 50})
         names = [i.get("name", "?") for i in resp.get("items", [])]
         return ("Playlists: " + "; ".join(names)) if names else "Keine Playlists gefunden.", False
+
+    async def _weather(self) -> tuple[str, bool]:
+        st = await self._state(self.weather)
+        a = st.get("attributes", {})
+        tu, wu = a.get("temperature_unit", "°C"), a.get("wind_speed_unit", "km/h")
+        lines = [f"Jetzt: {CONDITIONS.get(st.get('state'), st.get('state'))}, {a.get('temperature')} {tu}, "
+                 f"Luftfeuchte {a.get('humidity')} %, Wind {a.get('wind_speed')} {wu}"]
+        hourly = (await self._call_response("weather", "get_forecasts",
+                                            {"entity_id": self.weather, "type": "hourly"})).get(self.weather, {})
+        for f in hourly.get("forecast", [])[:12:3]:
+            lines.append(f"{_hour(f.get('datetime'))}: {CONDITIONS.get(f.get('condition'), f.get('condition'))}, "
+                         f"{f.get('temperature')} {tu}, Niederschlag {f.get('precipitation', 0)} mm")
+        daily = (await self._call_response("weather", "get_forecasts",
+                                           {"entity_id": self.weather, "type": "daily"})).get(self.weather, {})
+        for f in daily.get("forecast", [])[:4]:
+            lines.append(f"{_day(f.get('datetime'))}: {CONDITIONS.get(f.get('condition'), f.get('condition'))}, "
+                         f"{f.get('templow')} bis {f.get('temperature')} {tu}, Niederschlag {f.get('precipitation', 0)} mm")
+        return "\n".join(lines), False
+
+
+CONDITIONS = {
+    "clear-night": "klare Nacht", "cloudy": "bewölkt", "fog": "Nebel", "hail": "Hagel",
+    "lightning": "Gewitter", "lightning-rainy": "Gewitter mit Regen", "partlycloudy": "teils bewölkt",
+    "pouring": "Starkregen", "rainy": "Regen", "snowy": "Schnee", "snowy-rainy": "Schneeregen",
+    "sunny": "sonnig", "windy": "windig", "windy-variant": "windig und bewölkt", "exceptional": "Unwetter",
+}
+WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+
+
+def _local(iso: str | None):
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(iso).astimezone()
+    except (TypeError, ValueError):
+        return None
+
+
+def _hour(iso: str | None) -> str:
+    d = _local(iso)
+    return f"{d.hour} Uhr" if d else "?"
+
+
+def _day(iso: str | None) -> str:
+    d = _local(iso)
+    return WEEKDAYS[d.weekday()] if d else "?"
 
 
 def create(allow_path: Path) -> HomeAssistant | None:
