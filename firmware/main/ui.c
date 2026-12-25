@@ -16,7 +16,7 @@
 #define TEXT_SCALE   2
 #define LINE_CHARS   26          // 320 px / 12 px je Zeichen
 
-#define REVEAL_CPS    20          // Antworttext ungefähr im Sprechtempo zeigen (Zeichen je Sekunde)
+#define REVEAL_CPS    26          // Antworttext ungefähr im Sprechtempo zeigen (Zeichen je Sekunde)
 #define PENDING_MAX   1024
 
 #define COLOR_DRED    0x7800
