@@ -54,6 +54,8 @@ I2C-Adressen (7 Bit): ES8311 = 0x18, ES7210 = 0x41
 - GPIO 0 und 45 sind Strapping-Pins. Ihr Pegel beim Start beeinflusst das Booten.
 - Manche Codec-Treiber erwarten 8-Bit-I2C-Adressen (0x18 wird 0x30, 0x41 wird 0x82). Vorher in der Treiberdoku prüfen.
 - Lautstärke beim ersten Test niedrig einstellen.
+- Messwerte aus Etappe 3: Ping über WLAN 50 bis 70 ms, 3 s Ton (96000 Byte) hin und zurück ohne Verluste. Der Router bietet FT (802.11r) an, die ersten Verbindungsversuche scheitern, nach etwa 10 s steht die Verbindung.
+- Der WLAN-Treiber von Espressif schreibt auf INFO den Netzwerknamen ins Log, deshalb steht er auf WARN.
 - Messwerte aus Etappe 2: Sprache aus etwa 30 cm Abstand ergibt bei 30 dB Mikrofonverstärkung rund -31 dBFS RMS, Spitzen um 20 %. Mikrofon L und R liefern praktisch dasselbe Signal, ein Kanal genügt. Der Testton mit 25 % Aussteuerung ist bei Lautstärke 100 nur mäßig laut. Die Standardkurve von esp_codec_dev (1..100 entspricht -49,5..0 dB) lässt die untere Hälfte fast unhörbar, die Kurve in Etappe 6 anpassen.
 - An GPIO 48 hängt neben PA_EN auch die WS2812-RGB-LED der Hauptplatine (am Gerät geprüft). Jeder Pegelwechsel an PA_EN ist für die LED ein Datenbit, und Daten an die LED schalten den Verstärker kurz. Deshalb die LED beim Start einmal ausschalten, PA_EN danach möglichst eingeschaltet lassen und über den ES8311 stumm schalten.
 
@@ -86,11 +88,20 @@ Eine Etappe nach der anderen. Erst weitergehen, wenn der Nutzer den Test am Ger�
 
 1. ✅ **Hardware prüfen** (am Gerät bestätigt am 2026-12-25): I2C-Scan findet 0x18 und 0x41, das Display zeigt Text mit richtigen Farben und richtiger Ausrichtung, alle Tasten reagieren.
 2. ✅ **Ton** (am Gerät bestätigt am 2026-12-25): Testton abspielen, danach 3 Sekunden aufnehmen und wiedergeben.
-3. **Netz:** WLAN mit automatischem Wiederverbinden, WebSocket zum Server, Ton hin und zurück.
+3. ✅ **Netz** (am Gerät bestätigt am 2026-12-25): WLAN mit automatischem Wiederverbinden, WebSocket zum Server, Ton hin und zurück.
 4. **Gespräch:** Taste halten, sprechen, loslassen, Antwort hören. Noch kein Aktivierungswort.
 5. **Anzeige:** Zustände bereit, hört zu, denkt, spricht und Fehler.
 6. **Alltag:** Einrichtung ohne neues Flashen, Lautstärke über UP/DOWN, Server startet automatisch.
-7. **Optional:** Aktivierungswort, Unterbrechen beim Sprechen, Updates über WLAN.
+7. **Hausautomation:** Der Assistent steuert Home Assistant, auch Musik über Music Assistant (vom Nutzer ausdrücklich gewünscht, entschieden am 2026-12-25). Details siehe Abschnitt „Home Assistant“.
+8. **Optional:** Aktivierungswort, Unterbrechen beim Sprechen, Updates über WLAN.
+
+## Home Assistant
+- Zugang über die REST- oder WebSocket-API von Home Assistant mit einem langlebigen Token. Der Nutzer legt den Token selbst an und gibt ihn über Komla als `HA_TOKEN` auf den Server, Adresse als `HA_URL`. Nie im Chat, im Log oder in Git.
+- Claude bekommt Werkzeuge (tool use) mit einer **Erlaubnisliste**, welche Aktionen auf welchen Geräten erlaubt sind, etwa Licht, Heizung oder Mediaplayer. Keine beliebigen Aktionsaufrufe.
+- Musik: Music Assistant ist als Integration in Home Assistant eingebunden. Abgespielt wird über die Aktion `play_media` der Domain `music_assistant` mit einem Player von Music Assistant als Ziel.
+- Die entity_ids der Geräte aus Home Assistant abfragen, nicht raten. Aktionsnamen und Parameter in der aktuellen Doku von Home Assistant und Music Assistant nachlesen, nicht aus dem Gedächtnis.
+- Die Conversation-API von Home Assistant (`/api/conversation/process`) wäre eine Alternative. Direkte Aktionen sind aber berechenbarer und deshalb der Standard.
+- Datenschutz: Gerätenamen und Zustände gehen als Teil des Gesprächs an die Claude-API.
 
 ## Öffentliches Repo
 Das Repo soll öffentlich werden. Deshalb gilt von Anfang an:

@@ -9,6 +9,16 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.6.2
+  espressif/esp_websocket_client:
+    component_hash: 5a1afd42ebf82269a50245fcc163c69e1b71b3c9d920836d8ddcc47cbadac398
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.9.0
   espressif/led_strip:
     component_hash: 027f68f2b57b0dca1d68dff6cc1139d9093825aa808c2bc3ca42bb2ce530fce9
     dependencies:
@@ -25,8 +35,9 @@ dependencies:
     version: 5.5.7
 direct_dependencies:
 - espressif/esp_codec_dev
+- espressif/esp_websocket_client
 - espressif/led_strip
 - idf
-manifest_hash: d23db7a8aa1c5a113fef7cec1a197a47dc5b0eceab68743c0d520ed5c3b26388
+manifest_hash: 01384becbb9d4cdd22837e1176e63d2674cc6b1e155bdf8c8d0e541e068f62f1
 target: esp32s3
 version: 2.0.0
