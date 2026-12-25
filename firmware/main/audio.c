@@ -11,6 +11,7 @@
 #include "led_strip.h"
 
 static const char *TAG = "audio";
+static void set_volume_curve(void);
 
 // Die Treiber in esp_codec_dev erwarten 8-Bit-I2C-Adressen.
 #define ES8311_ADDR_8BIT (BOARD_I2C_ADDR_ES8311 << 1)
@@ -137,6 +138,7 @@ esp_err_t audio_init(i2c_master_bus_handle_t i2c_bus)
     };
     ESP_RETURN_ON_FALSE(esp_codec_dev_open(s_out, &fs) == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "ES8311 öffnen");
     ESP_RETURN_ON_FALSE(esp_codec_dev_open(s_in, &fs) == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "ES7210 öffnen");
+    set_volume_curve();   // erst nach dem Öffnen möglich
     esp_codec_dev_set_in_gain(s_in, MIC_GAIN_DB);
 
     // Verstärker einmal einschalten und anlassen (siehe board.h zur LED)
@@ -144,6 +146,27 @@ esp_err_t audio_init(i2c_master_bus_handle_t i2c_bus)
     ESP_LOGI(TAG, "Audio bereit: %d Hz, 16 Bit, Stereo, Mikrofonverstärkung %.0f dB",
              AUDIO_SAMPLE_RATE, MIC_GAIN_DB);
     return ESP_OK;
+}
+
+// Lautstärkekurve: Die Standardkurve (1..100 = -49,5..0 dB) lässt die untere Hälfte fast
+// unhörbar (Etappe 2). Diese reicht nur bis -30 dB herunter und steigt unten schneller.
+static esp_codec_dev_vol_map_t s_curve_points[] = {
+    {.vol = 1, .db_value = -30.0f},
+    {.vol = 25, .db_value = -18.0f},
+    {.vol = 50, .db_value = -10.0f},
+    {.vol = 75, .db_value = -4.0f},
+    {.vol = 100, .db_value = 0.0f},
+};
+
+static void set_volume_curve(void)
+{
+    esp_codec_dev_vol_curve_t curve = {
+        .vol_map = s_curve_points,
+        .count = sizeof(s_curve_points) / sizeof(s_curve_points[0]),
+    };
+    if (esp_codec_dev_set_vol_curve(s_out, &curve) != ESP_CODEC_DEV_OK) {
+        ESP_LOGW(TAG, "Lautstärkekurve nicht gesetzt, nehme die Standardkurve");
+    }
 }
 
 esp_err_t audio_set_volume(int volume)

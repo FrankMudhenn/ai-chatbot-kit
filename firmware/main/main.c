@@ -21,6 +21,7 @@
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "net.h"
+#include "nvs.h"
 #include "ui.h"
 #include "wifi.h"
 
@@ -36,6 +37,8 @@ static const char *TAG = "assistent";
 #define VOLUME_STEP      10
 #define PING_MS          5000
 
+#define LIMIT_LEVEL      0.5f                           // Spitzen auf -6 dBFS begrenzen (Strom, Display-Flimmern)
+#define LIMIT_RELEASE    0.00125f                       // Rückkehr der Verstärkung, etwa 50 ms
 #define HOLD_MS          300                            // ab so langem Halten beginnt die Aufnahme
 #define PREROLL_CHUNKS   20                             // 400 ms Ton vor dem Aufnahmebeginn mitschicken
 #define ERROR_SHOW_MS    5000                           // so lange bleibt eine vorübergehende Fehlermeldung stehen
@@ -125,6 +128,7 @@ static void playback_task(void *arg)
     static uint8_t buf[CHUNK_FRAMES * 2 + 1];
     static int16_t stereo[CHUNK_FRAMES * 2];
     int carry = 0;   // ungerades Byte aus dem letzten Block
+    float gain = 1.0f;   // Verstärkung des Begrenzers
     while (true) {
         if (s_state == ST_WAITING) {
             size_t avail = xStreamBufferBytesAvailable(s_rx_audio);
@@ -162,8 +166,18 @@ static void playback_task(void *arg)
         for (int i = 0; i < samples; i++) {
             int16_t v;
             memcpy(&v, buf + 2 * i, 2);
-            stereo[2 * i] = v;
-            stereo[2 * i + 1] = v;
+            // Begrenzer: sofort leiser bei einer Spitze, langsam wieder zurück
+            float x = v / 32768.0f;
+            float a = x < 0 ? -x : x;
+            float target = (a * gain > LIMIT_LEVEL) ? LIMIT_LEVEL / a : 1.0f;
+            if (target < gain) {
+                gain = target;
+            } else {
+                gain += (1.0f - gain) * LIMIT_RELEASE;
+            }
+            int16_t y = (int16_t)(x * gain * 32767.0f);
+            stereo[2 * i] = y;
+            stereo[2 * i + 1] = y;
         }
         carry = n & 1;
         if (carry) {
@@ -202,6 +216,28 @@ static void start_recording(void)
     net_send_json("{\"type\":\"audio_start\"}");
     s_send_preroll = true;   // beendet auf dem Server auch eine laufende Antwort
     set_state(ST_RECORDING);
+}
+
+// Lautstärke im NVS, damit sie einen Neustart übersteht
+static int volume_load(void)
+{
+    nvs_handle_t h;
+    int32_t v = VOLUME_START;
+    if (nvs_open("assistent", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_i32(h, "volume", &v);
+        nvs_close(h);
+    }
+    return v < 0 ? 0 : (v > 100 ? 100 : (int)v);
+}
+
+static void volume_save(int v)
+{
+    nvs_handle_t h;
+    if (nvs_open("assistent", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_i32(h, "volume", v);
+        nvs_commit(h);
+        nvs_close(h);
+    }
 }
 
 // Was die Anzeige gerade zeigen soll: Verbindungsfehler gehen vor, im Ruhezustand
@@ -246,7 +282,6 @@ void app_main(void)
         return;
     }
     int volume = VOLUME_START;
-    audio_set_volume(volume);
 
     s_ui_q = xQueueCreate(8, sizeof(state_t));
     s_rx_audio = xStreamBufferCreateWithCaps(RX_BUF_BYTES, 1, MALLOC_CAP_SPIRAM);
@@ -257,7 +292,11 @@ void app_main(void)
         return;
     }
 
-    ESP_ERROR_CHECK(wifi_start());
+    ESP_ERROR_CHECK(wifi_start());   // richtet auch den NVS ein
+    volume = volume_load();
+    audio_set_volume(volume);
+    int saved_volume = volume;
+    int64_t save_at = 0;              // Lautstärke erst speichern, wenn sie eine Weile gleich bleibt
     bool net_started = false;   // WebSocket erst nach der ersten IP-Adresse starten
 
     // Audio-Tasks mit höherer Priorität als Netz und Anzeige
@@ -296,6 +335,7 @@ void app_main(void)
                     volume += (b.id == BTN_UP) ? VOLUME_STEP : -VOLUME_STEP;   // kurz getippt
                     volume = volume < 0 ? 0 : (volume > 100 ? 100 : volume);
                     audio_set_volume(volume);
+                    save_at = now + 3000;
                     next_status = 0;
                 }
                 held_btn = -1;
@@ -361,6 +401,14 @@ void app_main(void)
             err_until = now + ERROR_SHOW_MS;
             set_state(ST_IDLE);
             wait_since = 0;
+        }
+
+        if (save_at && now >= save_at) {
+            save_at = 0;
+            if (volume != saved_volume) {
+                volume_save(volume);
+                saved_volume = volume;
+            }
         }
 
         // Anzeige nachführen
