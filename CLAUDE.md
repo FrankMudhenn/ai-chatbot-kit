@@ -1,0 +1,127 @@
+# Sprachassistent auf dem LAFVIN AI Chatbot Kit (ESP32-S3)
+
+## Ziel
+Eigene Firmware und ein eigener Server im Heimnetz statt der mitgelieferten Software.
+
+- Keine Xiaozhi-Firmware, kein xiaozhi.me und kein anderer Hersteller-Clouddienst.
+- Tonaufnahmen verlassen das Heimnetz nicht.
+- Der Assistent versteht und spricht Deutsch.
+- Antworte dem Nutzer auf Deutsch.
+
+## Status der Angaben
+- **[Quelle]**: aus dem Projekt https://github.com/achir1015/esp32s3-lafvin-ai-chatbot, nicht von LAFVIN bestätigt. In Etappe 1 am Gerät prüfen.
+- **[Vorschlag]**: noch nicht mit dem Nutzer entschieden. Vor dem Umsetzen kurz bestätigen lassen.
+
+Das Quellprojekt hatte zuletzt keine erkennbare Lizenz. Nur zum Nachschlagen verwenden, keinen Code übernehmen.
+
+## Hardware
+- ESP32-S3 N16R8: 16 MB Flash, 8 MB Octal-PSRAM
+- LAFVIN AI Chatbot Shield
+- Display: 2,0" ST7789, 320x240 [Quelle]
+- Audio: ES8311 (Lautsprecher), ES7210 (Mikrofon), Verstärker [Quelle]
+- WLAN: nur 2,4 GHz
+
+### Pinbelegung [Quelle]
+| Funktion | GPIO |
+|---|---|
+| Display SCK | 41 |
+| Display MOSI | 40 |
+| Display CS | 47 |
+| Display DC | 39 |
+| Display Hintergrundlicht | 42 |
+| Display Reset | hängt am RST des Boards, kein eigener GPIO |
+| I2C SDA / SCL | 1 / 2 |
+| I2S MCLK | 38 |
+| I2S BCLK | 14 |
+| I2S WS | 13 |
+| I2S Daten zum Lautsprecher (ESP-Ausgang) | 45 |
+| I2S Daten vom Mikrofon (ESP-Eingang) | 12 |
+| Verstärker ein (PA_EN) | 48 |
+| Taste BOOT | 0 |
+| Taste UP | 20 |
+| Taste DOWN | 19 |
+
+I2C-Adressen (7 Bit): ES8311 = 0x18, ES7210 = 0x41
+
+### Stolperfallen
+- UP und DOWN (GPIO 20/19) sind zugleich D+/D- des nativen USB-Ports. Zum Flashen und für den Monitor den **UART-Port (CP210x)** verwenden.
+- `DOUT-45` und `DIN-12` auf dem Shield sind aus Sicht des ESP32 beschriftet. Nicht vertauschen.
+- GPIO 35 bis 37 gehören beim N16R8 zum Octal-PSRAM. Nicht verwenden.
+- GPIO 0 und 45 sind Strapping-Pins. Ihr Pegel beim Start beeinflusst das Booten.
+- Manche Codec-Treiber erwarten 8-Bit-I2C-Adressen (0x18 wird 0x30, 0x41 wird 0x82). Vorher in der Treiberdoku prüfen.
+- Lautstärke beim ersten Test niedrig einstellen.
+
+## Architektur [Vorschlag]
+```
+ESP32-S3  <-- WebSocket im LAN -->  Server  -->  Sprachmodell
+Ton, Display, Tasten                Whisper, Ablauf, Piper
+```
+
+**Firmware:** ESP-IDF mit `esp_codec_dev` für beide Audio-Chips. Der ESP32 nimmt auf, spielt ab und zeigt den Zustand an, mehr nicht.
+
+**Server (Python):**
+1. Spracherkennung lokal mit `faster-whisper`
+2. Antwort über die Claude-API oder ein lokales Modell, hinter einer austauschbaren Schnittstelle
+3. Sprachausgabe lokal mit Piper und deutscher Stimme
+
+**Protokoll:** Ton binär als PCM, 16 Bit, mono, 16 kHz. Steuerung und Zustände als JSON. Die Abtastrate von Piper bei Bedarf auf dem Server umrechnen.
+
+**Datenschutz:** Mit der Claude-API verlässt der erkannte Text samt Gesprächsverlauf das Heimnetz, mit einem lokalen Modell nichts.
+
+## Verzeichnisse [Vorschlag]
+```
+firmware/   ESP-IDF-Projekt, alle Pins in einer Datei board.h
+server/     Python-Server
+docs/       Protokoll und Messergebnisse
+```
+
+## Etappen
+Eine Etappe nach der anderen. Erst weitergehen, wenn der Nutzer den Test am Gerät bestätigt hat.
+
+1. **Hardware prüfen:** I2C-Scan findet 0x18 und 0x41, das Display zeigt Text mit richtigen Farben und richtiger Ausrichtung, alle Tasten reagieren.
+2. **Ton:** Testton abspielen, danach 3 Sekunden aufnehmen und wiedergeben.
+3. **Netz:** WLAN mit automatischem Wiederverbinden, WebSocket zum Server, Ton hin und zurück.
+4. **Gespräch:** Taste halten, sprechen, loslassen, Antwort hören. Noch kein Aktivierungswort.
+5. **Anzeige:** Zustände bereit, hört zu, denkt, spricht und Fehler.
+6. **Alltag:** Einrichtung ohne neues Flashen, Lautstärke über UP/DOWN, Server startet automatisch.
+7. **Optional:** Aktivierungswort, Unterbrechen beim Sprechen, Updates über WLAN.
+
+## Öffentliches Repo
+Das Repo soll öffentlich werden. Deshalb gilt von Anfang an:
+- Alles, was eingecheckt wird, gilt als veröffentlicht, auch in der Git-Historie. Ein versehentlich eingecheckter Wert muss als kompromittiert gelten und wird ausgetauscht, nicht nur gelöscht.
+- Keine echten IPs, Hostnamen, Tokens, WLAN-Daten oder Namen aus dem Heimnetz in Code, Doku, Logs oder Commit-Nachrichten. Platzhalter wie `192.168.x.y` oder `assistent.local` verwenden.
+- Konfiguration über Beispieldateien: `server/.env.example`, `firmware/sdkconfig.defaults` ohne Geheimnisse. `sdkconfig` und `.env` stehen in `.gitignore`.
+- Keine Modelldateien (Whisper, Piper) einchecken. Sie werden per Skript geladen. Piper-Stimmen haben eigene Lizenzen, die in der Doku nennen.
+- Keine Tonaufnahmen und keine Mitschnitte von Gesprächen in `docs/`.
+- Code aus dem Quellprojekt nicht übernehmen (keine Lizenz, siehe oben). Eigene Lösungen schreiben, nur Fakten wie Pinbelegungen nachschlagen.
+- Lizenz: MIT (siehe LICENSE). Neue Abhängigkeiten müssen damit vereinbar sein, ihre Lizenzen in der Doku nennen.
+- Commits mit der noreply-Adresse von GitHub, nicht mit der privaten Adresse.
+
+## Regeln
+- API-Keys nur auf dem Server, als Umgebungsvariable. Nie in Firmware, Log oder Git.
+- WLAN-Zugangsdaten nicht einchecken. Nur eine Beispieldatei ohne echte Werte ablegen.
+- Den Server nur im LAN erreichbar machen und das Gerät per Token anmelden.
+- Audioaufnahmen nicht dauerhaft speichern, außer der Nutzer schaltet es zum Debuggen ein.
+- Vor `erase-flash` nachfragen.
+- Netzwerk- und Audioaufgaben dürfen sich nicht gegenseitig blockieren.
+- Bibliotheksversionen festschreiben und APIs in der aktuellen Doku prüfen, nicht raten.
+- Kompilieren ist kein Funktionstest. Klar sagen, was am Gerät noch ungeprüft ist.
+
+## Entwicklungsrechner: Fedora
+Der Port ist meist `/dev/ttyUSB0`. Fehlt der Zugriff:
+```bash
+sudo usermod -aG dialout $USER   # danach neu anmelden
+```
+
+Firmware bauen und flashen, mit aktivierter ESP-IDF-Umgebung:
+```bash
+cd firmware
+idf.py set-target esp32s3        # nur beim ersten Mal
+idf.py build
+idf.py -p /dev/ttyUSB0 flash monitor
+```
+
+## Entscheidungen (2026-12-25)
+1. Firmware mit **ESP-IDF**, nicht Arduino.
+2. Der Server läuft in einem Container auf dem lokalen Proxmox-Server. Die Einrichtung ist angefragt. Details der Infrastruktur (IPs, Hostnamen, Zugänge) kommen nicht ins Repo.
+3. Antworten über die **Claude-API**. Die Schnittstelle bleibt trotzdem austauschbar.

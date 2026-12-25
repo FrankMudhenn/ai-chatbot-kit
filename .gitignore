@@ -1,0 +1,32 @@
+# Geheimnisse und lokale Konfiguration
+.env
+*.env
+!*.env.example
+secrets.h
+wifi_config.h
+
+# ESP-IDF
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+firmware/dependencies.lock.bak
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Modelle und Aufnahmen
+server/models/
+*.onnx
+*.onnx.json
+*.wav
+*.pcm
+
+# Editor/OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
