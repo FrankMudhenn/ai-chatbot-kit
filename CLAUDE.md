@@ -52,6 +52,7 @@ I2C-Adressen (7 Bit): ES8311 = 0x18, ES7210 = 0x41
 - GPIO 0 und 45 sind Strapping-Pins. Ihr Pegel beim Start beeinflusst das Booten.
 - Manche Codec-Treiber erwarten 8-Bit-I2C-Adressen (0x18 wird 0x30, 0x41 wird 0x82). Vorher in der Treiberdoku prüfen.
 - Lautstärke beim ersten Test niedrig einstellen.
+- An GPIO 48 hängt neben PA_EN auch die WS2812-RGB-LED der Hauptplatine (am Gerät geprüft). Jeder Pegelwechsel an PA_EN ist für die LED ein Datenbit, und Daten an die LED schalten den Verstärker kurz. Deshalb die LED beim Start einmal ausschalten, PA_EN danach möglichst eingeschaltet lassen und über den ES8311 stumm schalten.
 
 ## Architektur [Vorschlag]
 ```
@@ -80,7 +81,7 @@ docs/       Protokoll und Messergebnisse
 ## Etappen
 Eine Etappe nach der anderen. Erst weitergehen, wenn der Nutzer den Test am Gerät bestätigt hat.
 
-1. **Hardware prüfen:** I2C-Scan findet 0x18 und 0x41, das Display zeigt Text mit richtigen Farben und richtiger Ausrichtung, alle Tasten reagieren.
+1. ✅ **Hardware prüfen** (am Gerät bestätigt am 2026-12-25): I2C-Scan findet 0x18 und 0x41, das Display zeigt Text mit richtigen Farben und richtiger Ausrichtung, alle Tasten reagieren.
 2. **Ton:** Testton abspielen, danach 3 Sekunden aufnehmen und wiedergeben.
 3. **Netz:** WLAN mit automatischem Wiederverbinden, WebSocket zum Server, Ton hin und zurück.
 4. **Gespräch:** Taste halten, sprechen, loslassen, Antwort hören. Noch kein Aktivierungswort.

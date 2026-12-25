@@ -46,8 +46,13 @@
 #define BOARD_I2S_DIN        GPIO_NUM_12   // Mikrofon-Codec -> ESP
 
 // --- Verstärker ---
+// Achtung: An GPIO 48 hängt auch die WS2812-RGB-LED der Hauptplatine (am Gerät
+// geprüft). Jeder Pegelwechsel an PA_EN ist für die LED ein Datenbit, und Daten
+// an die LED schalten den Verstärker kurz. Deshalb die LED beim Start einmal
+// ausschalten, solange der Verstärker stumm ist, und PA_EN danach selten umschalten.
 #define BOARD_PA_EN          GPIO_NUM_48
 #define BOARD_PA_ON          1
+#define BOARD_RGB_LED        GPIO_NUM_48   // WS2812, teilt sich den Pin mit PA_EN
 
 // --- Tasten, aktiv low ---
 #define BOARD_BTN_BOOT       GPIO_NUM_0
