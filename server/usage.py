@@ -20,9 +20,10 @@ PRICES = {
     "claude-haiku-5-5": {"input": 0.10, "cache_write": 0.125, "cache_read": 0.01, "output": 0.50},
     "gemini-3.8-flash-lite-tts": {"input": 0.50, "output": 6.00},
     "gemini-3.8-flash-tts": {"input": 0.50, "output": 9.00},
+    "web-search": {"requests": 10_000.00},   # 10 USD je 1000 Suchen, also je 1 Mio. 10.000 USD
 }
 
-FIELDS = ("input", "cache_write", "cache_read", "output")
+FIELDS = ("input", "cache_write", "cache_read", "output", "requests")
 
 
 def cost(model: str, tokens: dict) -> float | None:

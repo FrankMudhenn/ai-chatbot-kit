@@ -15,6 +15,25 @@ log = logging.getLogger("sprachassistent.llm")
 MAX_TURNS = int(os.environ.get("HISTORY_MAX_TURNS", "100"))          # ältere Wortwechsel fallen vorne heraus
 HISTORY_TTL_SECONDS = float(os.environ.get("HISTORY_HOURS", "6")) * 3600   # danach beginnt ein neues Gespräch
 MAX_TOOL_ROUNDS = 5
+WEB_SEARCH = os.environ.get("WEB_SEARCH", "1") == "1"
+
+# Websuche als Server-Werkzeug der Claude-API. Schutz gegen eingeschleuste Anweisungen
+# aus Suchergebnissen: Sobald in einem Wortwechsel gesucht wurde, führt der Server keine
+# eigenen Werkzeuge mehr aus (kein Schalten, keine Musik, keine Notizen). Der Nutzer muss
+# den Befehl in einem neuen Wortwechsel noch einmal sagen.
+WEB_SEARCH_TOOL = {
+    "type": "web_search_20260318",
+    "name": "web_search",
+    "max_uses": 3,
+    "user_location": {"type": "approximate", "country": "DE", "timezone": "Europe/Berlin"},
+    "response_inclusion": "excluded",
+}
+SERVER_BLOCK_TYPES = {"server_tool_use", "web_search_tool_result", "code_execution_tool_result",
+                      "bash_code_execution_tool_result", "text_editor_code_execution_tool_result"}
+BLOCKED_AFTER_SEARCH = (
+    "Abgelehnt: In diesem Wortwechsel wurde im Internet gesucht. Danach führt der Server "
+    "keine Aktionen aus. Sag dem Nutzer, er soll den Befehl noch einmal sagen."
+)
 
 
 class Responder(Protocol):
@@ -31,7 +50,7 @@ class ClaudeResponder:
         self._persona = persona
         self._memory = memory
         self._home = home                              # ha.HomeAssistant oder None
-        self._tools = MEMORY_TOOLS + (home.tools() if home else [])
+        self._tools = MEMORY_TOOLS + (home.tools() if home else []) + ([WEB_SEARCH_TOOL] if WEB_SEARCH else [])
         self._model = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-6")
         self._messages: list[dict] = []
         self._system: list[dict] = []
@@ -98,6 +117,7 @@ class ClaudeResponder:
     async def _run(self, turn) -> AsyncIterator[str]:
         t0 = time.monotonic()
         first = None
+        searched = False                              # wurde in diesem Wortwechsel im Internet gesucht?
         for _ in range(MAX_TOOL_ROUNDS):
             async with self._client.beta.messages.stream(
                 model=self._model,
@@ -121,6 +141,9 @@ class ClaudeResponder:
                 turn.add(msg.model, input=u.input_tokens, output=u.output_tokens,
                          cache_read=u.cache_read_input_tokens or 0,
                          cache_write=u.cache_creation_input_tokens or 0)
+                searches = getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0
+                if searches:
+                    turn.add("web-search", requests=searches)
 
             if msg.stop_reason == "refusal":
                 log.warning("Claude hat abgelehnt")
@@ -129,8 +152,15 @@ class ClaudeResponder:
             if msg.stop_reason != "tool_use" and any(b.type == "tool_use" for b in msg.content):
                 log.warning("Werkzeugaufruf ohne stop_reason tool_use (%s), verworfen", msg.stop_reason)
                 raise _Rollback()                     # z. B. bei max_tokens abgeschnitten
+            if any(b.type in SERVER_BLOCK_TYPES for b in msg.content):
+                if not searched:
+                    log.info("Websuche in diesem Wortwechsel, eigene Werkzeuge gesperrt")
+                searched = True
             content = self._content_for_history(msg.content)
             self._messages.append({"role": "assistant", "content": content})
+
+            if msg.stop_reason == "pause_turn":
+                continue                              # Suche läuft noch: unverändert weiterschicken
 
             if msg.stop_reason != "tool_use":
                 log.info("Claude %s: erstes Wort nach %.2f s, fertig nach %.2f s (%s)",
@@ -140,7 +170,10 @@ class ClaudeResponder:
             results = []
             for block in msg.content:
                 if block.type == "tool_use":
-                    if self._home and self._home.handles(block.name):
+                    if searched:
+                        log.warning("Werkzeug %s nach Websuche abgelehnt", block.name)
+                        result, is_error = BLOCKED_AFTER_SEARCH, True
+                    elif self._home and self._home.handles(block.name):
                         result, is_error = await self._home.run_tool(block.name, block.input)
                     else:
                         result, is_error = self._memory.run_tool(block.name, block.input)
