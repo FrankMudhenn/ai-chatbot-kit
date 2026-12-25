@@ -26,6 +26,7 @@
 #include "wake.h"
 #include "config.h"
 #include "setup.h"
+#include "ota.h"
 #include "esp_system.h"
 #include "wifi.h"
 
@@ -353,6 +354,8 @@ void app_main(void)
     bool down[BTN_COUNT] = {false};
     int64_t both_since = 0;           // seit wann UP und DOWN zusammen gedrückt sind
     bool wake_rec = false;            // Aufnahme wurde per Aktivierungswort gestartet
+    bool ota_pending = false;         // Server bietet neue Firmware an
+    int ota_shown = -2;
     int64_t held_since = 0, rec_started_at = -1;
 
     while (true) {
@@ -449,6 +452,11 @@ void app_main(void)
             switch (ev.kind) {
             case NET_EV_CONNECTED:
                 next_ping = 0;
+                ota_mark_valid();             // neue Firmware hat den Server erreicht
+                break;
+            case NET_EV_OTA:
+                ota_pending = true;           // ausführen, sobald das Gerät nichts zu tun hat
+                ESP_LOGI(TAG, "Update auf %s angeboten", ev.text);
                 break;
             case NET_EV_DISCONNECTED:
                 ping_ms = -1;
@@ -498,6 +506,28 @@ void app_main(void)
                 volume_save(volume);
                 saved_volume = volume;
             }
+        }
+
+        if (ota_pending && s_state == ST_IDLE && !ota_running()) {
+            ota_pending = false;
+            ota_start();
+        }
+        if (ota_running()) {
+            int p = ota_progress();
+            if (p / 10 != ota_shown / 10) {
+                char d[24];
+                snprintf(d, sizeof(d), "UPDATE %d%%", p < 0 ? 0 : p);
+                ui_set_mode(UI_THINKING, d);
+                ota_shown = p;
+            }
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;                         // während des Updates nichts anderes
+        }
+        if (ota_failed()) {
+            ota_shown = -2;
+            err_until = now + ERROR_SHOW_MS;
+            strlcpy(err_text, "UPDATE FEHLGESCHLAGEN", sizeof(err_text));
+            shown = (ui_mode_t)-1;
         }
 
         // Anzeige nachführen

@@ -20,6 +20,7 @@ typedef enum {
     NET_EV_SPEAKING,       // Server beginnt mit der Antwort
     NET_EV_REPLY,          // text = nächster Satz der Antwort
     NET_EV_ERROR,          // text = Fehlermeldung des Servers
+    NET_EV_OTA,            // text = neue Firmware-Version auf dem Server
 } net_event_kind_t;
 
 #define NET_TEXT_MAX 400

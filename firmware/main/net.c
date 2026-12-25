@@ -11,6 +11,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "config.h"
+#include "esp_app_desc.h"
 
 static const char *TAG = "net";
 
@@ -79,6 +80,9 @@ static void handle_text(const char *text)
             if (cJSON_IsString(st) && strcmp(st->valuestring, "speaking") == 0) {
                 post(NET_EV_SPEAKING, 0);
             }
+        } else if (strcmp(type->valuestring, "ota") == 0) {
+            const cJSON *ver = cJSON_GetObjectItemCaseSensitive(root, "version");
+            post_text(NET_EV_OTA, 0, cJSON_IsString(ver) ? ver->valuestring : "");
         } else if (strcmp(type->valuestring, "hello") == 0) {
             ESP_LOGI(TAG, "Server meldet sich");
         } else {
@@ -95,8 +99,14 @@ static void on_ws_event(void *arg, esp_event_base_t base, int32_t id, void *data
     case WEBSOCKET_EVENT_CONNECTED:
         s_connected = true;
         ESP_LOGI(TAG, "Mit Server verbunden");
-        net_send_json("{\"type\":\"hello\",\"device\":\"lafvin-s3\","
-                      "\"audio\":{\"format\":\"pcm_s16le\",\"rate\":16000,\"channels\":1}}");
+        {
+            char hello[192];
+            snprintf(hello, sizeof(hello),
+                     "{\"type\":\"hello\",\"device\":\"lafvin-s3\",\"fw\":\"%s\","
+                     "\"audio\":{\"format\":\"pcm_s16le\",\"rate\":16000,\"channels\":1}}",
+                     esp_app_get_description()->version);
+            net_send_json(hello);
+        }
         post(NET_EV_CONNECTED, 0);
         break;
     case WEBSOCKET_EVENT_DISCONNECTED:

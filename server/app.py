@@ -20,7 +20,9 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+from firmware import Firmware
 from llm import ClaudeResponder
+from websockets.datastructures import Headers
 from memory import Memory
 import ha
 import stt
@@ -64,15 +66,27 @@ class Engines:
 ENGINES: Engines | None = None
 
 
+FIRMWARE = Firmware(BASE / "firmware" / "sprachassistent.bin")
+
+
 def check_token(connection: ServerConnection, request: Request) -> Response | None:
-    """Prüft das Bearer-Token schon beim Verbindungsaufbau."""
-    if request.path != "/ws":
+    """Prüft das Bearer-Token schon beim Verbindungsaufbau. /ws: WebSocket,
+    /firmware.bin: Image für das Update über WLAN (nur mit Token)."""
+    if request.path not in ("/ws", "/firmware.bin"):
         return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
     auth = request.headers.get("Authorization", "")
     token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
     if not DEVICE_TOKEN or not hmac.compare_digest(token.encode(), DEVICE_TOKEN.encode()):
         log.warning("Verbindung von %s abgelehnt: falsches Token", connection.remote_address[0])
         return connection.respond(HTTPStatus.UNAUTHORIZED, "Unauthorized\n")
+    if request.path == "/firmware.bin":
+        data = FIRMWARE.data()
+        if not data:
+            return connection.respond(HTTPStatus.NOT_FOUND, "No firmware\n")
+        log.info("Firmware %s an %s", FIRMWARE.version(), connection.remote_address[0])
+        headers = Headers({"Content-Type": "application/octet-stream", "Content-Length": str(len(data)),
+                           "Connection": "close"})
+        return Response(200, "OK", headers, data)
     return None
 
 
@@ -264,6 +278,10 @@ async def handle(ws: ServerConnection) -> None:
                 log.info("Gerät meldet sich: %s", data.get("device"))
                 if isinstance(data.get("device"), str) and data["device"]:
                     session.device = data["device"][:64]
+                fw, available = data.get("fw"), FIRMWARE.version()
+                if isinstance(fw, str) and available and fw != available:
+                    log.info("Gerät hat Firmware %s, biete %s an", fw[:40], available)
+                    await send_json(ws, type="ota", version=available)
             elif kind == "ping":
                 await send_json(ws, type="pong", t=data.get("t"))
             elif kind == "audio_start":
