@@ -120,12 +120,17 @@ class HomeAssistant:
                 },
                 {
                     "name": "musik_lautstaerke",
-                    "description": "Stellt die Lautstärke der Musik ein: auf einen Wert oder etwas lauter oder leiser.",
+                    "description": (
+                        "Stellt die Lautstärke der Musik ein: auf einen Zielwert (prozent) oder relativ "
+                        "lauter oder leiser (richtung, optional um wie viele Prozentpunkte). Rechne relative "
+                        "Änderungen nicht selbst aus, sondern gib richtung und um an."
+                    ),
                     "input_schema": {
                         "type": "object",
                         "properties": {
                             "prozent": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Zielwert in Prozent"},
                             "richtung": {"type": "string", "enum": ["lauter", "leiser"]},
+                            "um": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Prozentpunkte für richtung, Standard 10"},
                             "player": player_prop,
                         },
                     },
@@ -299,7 +304,9 @@ class HomeAssistant:
             current = original if original is not None else (await self._state(eid)).get("attributes", {}).get("volume_level")
             if not isinstance(current, (int, float)):
                 return "Die aktuelle Lautstärke ist unbekannt, nenn einen Wert in Prozent.", True
-            level = current + (VOLUME_STEP if direction == "lauter" else -VOLUME_STEP)
+            step = args.get("um")
+            step = step / 100 if isinstance(step, int) and not isinstance(step, bool) and 1 <= step <= 100 else VOLUME_STEP
+            level = current + (step if direction == "lauter" else -step)
         else:
             return "Prozent (0 bis 100) oder Richtung angeben.", True
         level = min(1.0, max(0.0, round(level, 2)))
@@ -317,8 +324,9 @@ class HomeAssistant:
             line = f"Player {name}: {s.get('state')}"
             if a.get("media_title"):
                 line += f", {a.get('media_artist', '')} - {a['media_title']}"
-            if isinstance(a.get("volume_level"), (int, float)):
-                line += f", Lautstärke {round(a['volume_level'] * 100)} Prozent"
+            vol = self._ducked.get(eid, a.get("volume_level"))   # abgesenkt: den eigentlichen Wert melden
+            if isinstance(vol, (int, float)):
+                line += f", Lautstärke {round(vol * 100)} Prozent"
             lines.append(line)
         return "\n".join(lines), False
 
