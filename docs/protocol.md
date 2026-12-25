@@ -29,7 +29,7 @@ Unbekannte Nachrichtentypen werden auf beiden Seiten ignoriert.
 
 ## Ablauf eines Wortwechsels (ab Etappe 4)
 1. BOOT gedrückt: Das Gerät schickt `audio_start` und streamt den Ton.
-2. BOOT losgelassen: `audio_end`. Der Server erkennt den Text (faster-whisper), fragt Claude (gestreamt) und lässt die Antwort Satz für Satz sprechen (Gemini TTS, Rückfall Piper).
+2. BOOT losgelassen: `audio_end`. Der Server erkennt den Text (Parakeet, wahlweise faster-whisper), fragt Claude (gestreamt) und lässt die Antwort Satz für Satz sprechen (Gemini TTS, Rückfall Piper).
 3. Der Server schickt den Ton höchstens 2 s vor der Echtzeit, damit der Puffer im Gerät (8 s) nicht überläuft, und zum Schluss `audio_end`.
 4. Ein neues `audio_start` während einer Antwort bricht sie ab.
 

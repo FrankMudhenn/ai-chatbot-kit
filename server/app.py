@@ -21,7 +21,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from llm import ClaudeResponder
-from stt import Transcriber
+import stt
 from text import SentenceSplitter
 import tts
 from usage import Turn, UsageLog
@@ -37,6 +37,7 @@ LOG_TRANSCRIPTS = os.environ.get("LOG_TRANSCRIPTS", "0") == "1"   # nur zum Debu
 BYTES_PER_SECOND = 16000 * 2
 MAX_UTTERANCE_SECONDS = 30
 CHUNK_BYTES = 640                 # 20 ms je Nachricht
+SEGMENT_MAX_CHARS = 400           # so viel Text höchstens je Anfrage an die Sprachausgabe
 MAX_AHEAD_SECONDS = 2.0           # höchstens so viel Ton vor der Echtzeit senden (Puffer im Gerät: 8 s)
 
 PHRASE_NOT_UNDERSTOOD = "Ich habe nichts verstanden. Versuch es noch einmal."
@@ -47,11 +48,11 @@ class Engines:
     """Einmal geladene Modelle, von allen Verbindungen gemeinsam genutzt."""
 
     def __init__(self) -> None:
-        self.stt = Transcriber(BASE / "models" / "whisper")
+        self.stt = stt.create(BASE / "models")
         self.tts = tts.create(BASE / "models" / "piper")
         self.claude = anthropic.AsyncAnthropic()      # liest ANTHROPIC_API_KEY
         self.system_prompt = (BASE / "persona.txt").read_text(encoding="utf-8").strip()
-        self.stt_lock = asyncio.Lock()                # ein Whisper-Lauf zur Zeit
+        self.stt_lock = asyncio.Lock()                # eine Erkennung zur Zeit
         self.usage = UsageLog(BASE / "usage.json")
 
 
@@ -95,16 +96,25 @@ class Session:
         await send_json(self.ws, type="audio_end")
 
     async def _send_paced(self, pcms) -> None:
-        start = time.monotonic()
+        start = None              # Zeitpunkt des ersten Tons, nicht des Aufrufs
         sent = 0
+        gaps = 0.0
         async for pcm in _aiter(pcms):
+            if start is None:
+                start = time.monotonic()
             for i in range(0, len(pcm), CHUNK_BYTES):
                 ahead = sent / BYTES_PER_SECOND - (time.monotonic() - start)
                 if ahead > MAX_AHEAD_SECONDS:
                     await asyncio.sleep(ahead - MAX_AHEAD_SECONDS)
+                elif sent and ahead < -0.1:
+                    # Der Puffer im Gerät (100 ms Vorlauf) ist leergelaufen: hörbare Lücke
+                    gaps += -ahead
+                    start += -ahead
                 chunk = pcm[i:i + CHUNK_BYTES]
                 await self.ws.send(chunk)
                 sent += len(chunk)
+        if gaps > 0.2:
+            log.warning("Lücken im Ton: zusammen %.1f s", gaps)
 
     async def respond(self, pcm: bytes) -> None:
         t0 = time.monotonic()
@@ -122,7 +132,10 @@ class Session:
             await send_json(self.ws, type="transcript", text=text)
 
             sentences: asyncio.Queue[str | None] = asyncio.Queue()
-            audio: asyncio.Queue[bytes | None] = asyncio.Queue()
+            # Reihenfolge der Tonabschnitte; jeder Abschnitt hat eine eigene Queue,
+            # die seine Sprachausgabe im Hintergrund schon füllt (Vorausladen).
+            segments: asyncio.Queue[asyncio.Queue | None] = asyncio.Queue()
+            fill_tasks: list[asyncio.Task] = []
 
             async def produce_text() -> None:
                 splitter = SentenceSplitter()
@@ -135,29 +148,63 @@ class Session:
                 finally:
                     await sentences.put(None)
 
-            async def synthesize() -> None:
+            async def fill(q: asyncio.Queue, segment_text: str) -> None:
+                try:
+                    async for pcm_out in self.e.tts.stream(segment_text, turn):
+                        await q.put(pcm_out)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    log.exception("Sprachausgabe für einen Abschnitt fehlgeschlagen")
+                finally:
+                    q.put_nowait(None)
+
+            def start_segment(segment_text: str) -> None:
+                q: asyncio.Queue = asyncio.Queue()
+                fill_tasks.append(asyncio.create_task(fill(q, segment_text)))
+                segments.put_nowait(q)
+
+            async def schedule() -> None:
+                # Der erste Satz sofort, damit die Antwort schnell beginnt. Der Rest
+                # in möglichst großen Stücken: Jede Anfrage an die Sprachausgabe braucht
+                # rund 2 s bis zum ersten Ton, viele kurze Stücke ergeben sonst Pausen.
+                first = True
+                pending: list[str] = []
                 try:
                     while (s := await sentences.get()) is not None:
-                        async for pcm_out in self.e.tts.stream(s, turn):
-                            await audio.put(pcm_out)
+                        if first:
+                            start_segment(s)
+                            first = False
+                            continue
+                        pending.append(s)
+                        if sum(len(p) for p in pending) > SEGMENT_MAX_CHARS:
+                            start_segment(" ".join(pending))
+                            pending = []
+                    if pending:
+                        start_segment(" ".join(pending))
                 finally:
-                    await audio.put(None)
+                    segments.put_nowait(None)
 
             async def send_audio() -> None:
                 first = True
 
                 async def gen():
                     nonlocal first
-                    while (chunk := await audio.get()) is not None:
-                        if first:
-                            first = False
-                            log.info("Erster Ton %.2f s nach Ende der Aufnahme", time.monotonic() - t0)
-                            await send_json(self.ws, type="state", state="speaking")
-                        yield chunk
+                    while (q := await segments.get()) is not None:
+                        while (chunk := await q.get()) is not None:
+                            if first:
+                                first = False
+                                log.info("Erster Ton %.2f s nach Ende der Aufnahme", time.monotonic() - t0)
+                                await send_json(self.ws, type="state", state="speaking")
+                            yield chunk
 
                 await self._send_paced(gen())
 
-            await asyncio.gather(produce_text(), synthesize(), send_audio())
+            try:
+                await asyncio.gather(produce_text(), schedule(), send_audio())
+            finally:
+                for task in fill_tasks:
+                    task.cancel()
             await send_json(self.ws, type="audio_end")
             log.info("Wortwechsel fertig nach %.2f s", time.monotonic() - t0)
         except asyncio.CancelledError:

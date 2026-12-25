@@ -63,13 +63,13 @@ I2C-Adressen (7 Bit): ES8311 = 0x18, ES7210 = 0x41
 ## Architektur [Vorschlag]
 ```
 ESP32-S3  <-- WebSocket im LAN -->  Server  -->  Sprachmodell
-Ton, Display, Tasten                Whisper, Ablauf, Gemini-TTS
+Ton, Display, Tasten                Parakeet, Ablauf, Gemini-TTS
 ```
 
 **Firmware:** ESP-IDF mit `esp_codec_dev` für beide Audio-Chips. Der ESP32 nimmt auf, spielt ab und zeigt den Zustand an, mehr nicht.
 
 **Server (Python):**
-1. Spracherkennung lokal mit `faster-whisper`
+1. Spracherkennung lokal mit NVIDIA Parakeet TDT 0.6B v3 (int8, ONNX-Export von istupakov, Lizenz CC-BY-4.0) über `onnx-asr` 0.13.0 (MIT), vom Nutzer entschieden am 2026-12-25. Auf der Container-CPU 0,3 bis 0,8 s je Frage, englische Titel werden gut erkannt. Alternative mit `STT_ENGINE=whisper`: `faster-whisper` 1.2.1 mit Modell small, etwa 1,7 s je Frage.
 2. Antwort über die Claude-API oder ein lokales Modell, hinter einer austauschbaren Schnittstelle
 3. Sprachausgabe über Google Gemini TTS (vom Nutzer entschieden am 2026-12-25): Modell `gemini-3.8-flash-lite-tts`, Stimme Charon, gestreamt über die Interactions-API (`/v1beta/interactions`), Ausgabe 24 kHz, auf dem Server auf 16 kHz umgerechnet (16 kHz lehnt die API ab). Schlüssel als `GEMINI_API_KEY` auf dem Server. Rückfall bei Fehlern: Piper lokal (`piper-tts` 1.9.2, GPL-3.0, nur als Abhängigkeit), Stimme `de_DE-thorsten-low`. Lokal getestet und verworfen, weil am Gerät kaum verständlich und ohne englische Aussprache: alle deutschen Piper-Stimmen einschließlich Ramona und Kyutai Pocket TTS. Die Sprachausgabe bleibt austauschbar.
 
