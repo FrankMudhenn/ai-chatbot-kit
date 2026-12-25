@@ -8,8 +8,7 @@
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
-#include "nvs_flash.h"
-#include "secrets_gen.h"
+#include "config.h"
 
 static const char *TAG = "wlan";
 
@@ -47,14 +46,6 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 
 esp_err_t wifi_start(void)
 {
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        // nur die NVS-Partition neu anlegen, nicht den ganzen Flash
-        ESP_RETURN_ON_ERROR(nvs_flash_erase(), TAG, "NVS löschen");
-        err = nvs_flash_init();
-    }
-    ESP_RETURN_ON_ERROR(err, TAG, "NVS");
-
     // Der WLAN-Treiber schreibt auf INFO den Netzwerknamen ins Log, deshalb leiser
     esp_log_level_set("wifi", ESP_LOG_WARN);
     esp_log_level_set("wifi_init", ESP_LOG_WARN);
@@ -65,6 +56,8 @@ esp_err_t wifi_start(void)
 
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_wifi_init(&init), TAG, "WLAN-Init");
+    // Zugangsdaten verwaltet config.c, der Treiber soll keine eigene Kopie im Flash halten
+    ESP_RETURN_ON_ERROR(esp_wifi_set_storage(WIFI_STORAGE_RAM), TAG, "Speicher");
 
     esp_timer_create_args_t targs = {.callback = retry_cb, .name = "wifi_retry"};
     ESP_RETURN_ON_ERROR(esp_timer_create(&targs, &s_retry_timer), TAG, "Timer");
@@ -73,8 +66,8 @@ esp_err_t wifi_start(void)
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL), TAG, "Handler");
 
     wifi_config_t cfg = {0};
-    strlcpy((char *)cfg.sta.ssid, SECRET_WIFI_SSID, sizeof(cfg.sta.ssid));
-    strlcpy((char *)cfg.sta.password, SECRET_WIFI_PASSWORD, sizeof(cfg.sta.password));
+    strlcpy((char *)cfg.sta.ssid, config_get()->ssid, sizeof(cfg.sta.ssid));
+    strlcpy((char *)cfg.sta.password, config_get()->password, sizeof(cfg.sta.password));
     cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "Modus");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &cfg), TAG, "Konfiguration");

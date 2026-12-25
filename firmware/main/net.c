@@ -10,7 +10,7 @@
 #include "esp_websocket_client.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
-#include "secrets_gen.h"
+#include "config.h"
 
 static const char *TAG = "net";
 
@@ -177,9 +177,9 @@ esp_err_t net_start(QueueHandle_t events, StreamBufferHandle_t rx_audio)
     ESP_RETURN_ON_FALSE(s_tx_audio && s_tx_ctrl, ESP_ERR_NO_MEM, TAG, "kein Speicher");
 
     static char headers[160];
-    snprintf(headers, sizeof(headers), "Authorization: Bearer %s\r\n", SECRET_DEVICE_TOKEN);
+    snprintf(headers, sizeof(headers), "Authorization: Bearer %s\r\n", config_get()->token);
     esp_websocket_client_config_t cfg = {
-        .uri = SECRET_SERVER_URL,
+        .uri = config_get()->server_url,
         .headers = headers,
         .reconnect_timeout_ms = 3000,
         .network_timeout_ms = 5000,

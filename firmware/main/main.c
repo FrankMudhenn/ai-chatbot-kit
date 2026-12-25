@@ -24,6 +24,9 @@
 #include "nvs.h"
 #include "ui.h"
 #include "wake.h"
+#include "config.h"
+#include "setup.h"
+#include "esp_system.h"
 #include "wifi.h"
 
 static const char *TAG = "assistent";
@@ -40,7 +43,8 @@ static const char *TAG = "assistent";
 
 #define LIMIT_LEVEL      0.5f                           // Spitzen auf -6 dBFS begrenzen (Strom, Display-Flimmern)
 #define LIMIT_RELEASE    0.00125f                       // Rückkehr der Verstärkung, etwa 50 ms
-#define HOLD_MS          300                            // ab so langem Halten beginnt die Aufnahme
+#define HOLD_MS          300
+#define SETUP_HOLD_MS    3000                           // UP und DOWN zusammen halten: Einrichtung                            // ab so langem Halten beginnt die Aufnahme
 #define PREROLL_CHUNKS   20                             // 400 ms Ton vor dem Aufnahmebeginn mitschicken
 #define ERROR_SHOW_MS    5000                           // so lange bleibt eine vorübergehende Fehlermeldung stehen
 
@@ -302,6 +306,10 @@ void app_main(void)
 {
     ESP_LOGI(TAG, "Etappe 6: Aktivierungswort");
     ESP_ERROR_CHECK(display_init());
+    ESP_ERROR_CHECK(config_init());
+    if (config_setup_requested() || !config_complete()) {
+        setup_run();   // kehrt nicht zurück
+    }
     ui_init();
 
     if (audio_init(i2c_init()) != ESP_OK) {
@@ -322,7 +330,7 @@ void app_main(void)
         return;
     }
 
-    ESP_ERROR_CHECK(wifi_start());   // richtet auch den NVS ein
+    ESP_ERROR_CHECK(wifi_start());
     volume = volume_load();
     audio_set_volume(volume);
     int saved_volume = volume;
@@ -342,6 +350,8 @@ void app_main(void)
     int ping_ms = -1;
     int64_t next_ping = 0, next_status = 0, wait_since = 0;
     int held_btn = -1;                // gedrückte Taste, -1 = keine
+    bool down[BTN_COUNT] = {false};
+    int64_t both_since = 0;           // seit wann UP und DOWN zusammen gedrückt sind
     bool wake_rec = false;            // Aufnahme wurde per Aktivierungswort gestartet
     int64_t held_since = 0, rec_started_at = -1;
 
@@ -354,6 +364,17 @@ void app_main(void)
 
         button_event_t b;
         if (xQueueReceive(btn_q, &b, pdMS_TO_TICKS(20))) {
+            down[b.id] = b.pressed;
+            if (down[BTN_UP] && down[BTN_DOWN]) {
+                if (!both_since) {
+                    both_since = now;
+                    if (s_state == ST_RECORDING) {
+                        s_cancel_requested = true;   // war keine Frage
+                    }
+                }
+            } else {
+                both_since = 0;
+            }
             if (b.pressed) {
                 if (held_btn < 0) {
                     held_btn = b.id;
@@ -370,6 +391,16 @@ void app_main(void)
                     next_status = 0;
                 }
                 held_btn = -1;
+            }
+        }
+        if (both_since) {
+            held_btn = -1;                            // keine Aufnahme und keine Lautstärke
+            if (now - both_since >= SETUP_HOLD_MS) {
+                ESP_LOGI(TAG, "Einrichtung angefordert");
+                ui_set_mode(UI_THINKING, "EINRICHTUNG");
+                config_request_setup();
+                vTaskDelay(pdMS_TO_TICKS(300));
+                esp_restart();
             }
         }
         // Lange genug gehalten: Aufnahme beginnen (unterbricht auch eine laufende Antwort)
