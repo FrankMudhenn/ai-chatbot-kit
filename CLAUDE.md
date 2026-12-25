@@ -54,6 +54,7 @@ I2C-Adressen (7 Bit): ES8311 = 0x18, ES7210 = 0x41
 - GPIO 0 und 45 sind Strapping-Pins. Ihr Pegel beim Start beeinflusst das Booten.
 - Manche Codec-Treiber erwarten 8-Bit-I2C-Adressen (0x18 wird 0x30, 0x41 wird 0x82). Vorher in der Treiberdoku prüfen.
 - Lautstärke beim ersten Test niedrig einstellen.
+- Stromversorgung: Bei Lautstärke 100 flimmert am USB-Port des PCs das Display, weil die Spannung einbricht. Deshalb über ein Netzteil mit mindestens 2 A oder einen aktiven Hub am UART-Port versorgen. Kein Netzteil an den nativen USB-Port: D+/D- sind die Tasten UP/DOWN, und ob die beiden Buchsen über Dioden getrennt sind, ist ungeprüft. In Etappe 6 die Spitzen per Software begrenzen.
 - Messwerte aus Etappe 3: Ping über WLAN 50 bis 70 ms, 3 s Ton (96000 Byte) hin und zurück ohne Verluste. Der Router bietet FT (802.11r) an, die ersten Verbindungsversuche scheitern, nach etwa 10 s steht die Verbindung.
 - Der WLAN-Treiber von Espressif schreibt auf INFO den Netzwerknamen ins Log, deshalb steht er auf WARN.
 - Messwerte aus Etappe 2: Sprache aus etwa 30 cm Abstand ergibt bei 30 dB Mikrofonverstärkung rund -31 dBFS RMS, Spitzen um 20 %. Mikrofon L und R liefern praktisch dasselbe Signal, ein Kanal genügt. Der Testton mit 25 % Aussteuerung ist bei Lautstärke 100 nur mäßig laut. Die Standardkurve von esp_codec_dev (1..100 entspricht -49,5..0 dB) lässt die untere Hälfte fast unhörbar, die Kurve in Etappe 6 anpassen.
@@ -70,7 +71,7 @@ Ton, Display, Tasten                Whisper, Ablauf, Piper
 **Server (Python):**
 1. Spracherkennung lokal mit `faster-whisper`
 2. Antwort über die Claude-API oder ein lokales Modell, hinter einer austauschbaren Schnittstelle
-3. Sprachausgabe lokal mit Piper und deutscher Stimme
+3. Sprachausgabe lokal mit Piper (`piper-tts` 1.9.2, GPL-3.0, nur als Abhängigkeit), Stimme `de_DE-ramona-low` (16 kHz, vom Nutzer gewählt). Getestet und verworfen: die übrigen deutschen Piper-Stimmen und Kyutai Pocket TTS (Stimme „juergen“, knapp 3-fach Echtzeit auf der Container-CPU). Die Sprachausgabe bleibt austauschbar.
 
 **Protokoll:** Ton binär als PCM, 16 Bit, mono, 16 kHz. Steuerung und Zustände als JSON. Die Abtastrate von Piper bei Bedarf auf dem Server umrechnen.
 
