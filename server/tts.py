@@ -217,6 +217,6 @@ def create(model_dir: Path) -> Synthesizer:
         log.info("Sprachausgabe nur lokal mit Piper")
         return piper
     # Reihenfolge: zuerst das günstige Modell; jedes hat ein eigenes Tageskontingent
-    models = os.environ.get("GEMINI_TTS_MODELS", "gemini-3.8-flash-lite-tts,gemini-3.8-flash-tts,gemini-2.5-flash-preview-tts").split(",")
+    models = os.environ.get("GEMINI_TTS_MODELS", "gemini-3.8-flash-lite-tts,gemini-3.8-flash-tts").split(",")
     chain = [(m.strip(), GeminiSynthesizer(m.strip())) for m in models if m.strip()]
     return ChainSynthesizer(chain + [("piper", piper)])
