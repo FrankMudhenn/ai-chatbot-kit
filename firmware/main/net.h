@@ -16,11 +16,16 @@ typedef enum {
     NET_EV_DISCONNECTED,
     NET_EV_AUDIO_END,      // Server hat seinen Ton vollständig gesendet
     NET_EV_PONG,           // value = Umlaufzeit in ms
+    NET_EV_TRANSCRIPT,     // text = erkannte Frage
+    NET_EV_SPEAKING,       // Server beginnt mit der Antwort
 } net_event_kind_t;
+
+#define NET_TEXT_MAX 160
 
 typedef struct {
     net_event_kind_t kind;
     int value;
+    char text[NET_TEXT_MAX];
 } net_event_t;
 
 // events: erhält net_event_t. rx_audio: empfangener Ton (Bytes) für die Wiedergabe.

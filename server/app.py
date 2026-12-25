@@ -1,11 +1,9 @@
-"""Server des Sprachassistenten, Etappe 3: Echo.
+"""Server des Sprachassistenten.
 
-Nimmt Ton vom Gerät entgegen und schickt ihn nach `audio_end` unverändert
-zurück. Protokoll: docs/protocol.md
+Ablauf je Wortwechsel: Ton vom Gerät -> Whisper -> Claude (gestreamt) ->
+Piper, Satz für Satz -> Ton zum Gerät. Protokoll: docs/protocol.md
 
-Konfiguration über Umgebungsvariablen (siehe .env.example):
-  DEVICE_TOKEN  Pflicht, gleicher Wert wie in der Firmware
-  HOST, PORT    Standard 0.0.0.0:8765. Nur im LAN erreichbar machen.
+Konfiguration über Umgebungsvariablen (siehe .env.example).
 """
 
 import asyncio
@@ -15,21 +13,47 @@ import logging
 import os
 import time
 from http import HTTPStatus
+from pathlib import Path
 
+import anthropic
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+from llm import ClaudeResponder
+from stt import Transcriber
+from text import SentenceSplitter
+import tts
+
 log = logging.getLogger("sprachassistent")
 
+BASE = Path(__file__).resolve().parent
 DEVICE_TOKEN = os.environ.get("DEVICE_TOKEN", "")
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8765"))
+LOG_TRANSCRIPTS = os.environ.get("LOG_TRANSCRIPTS", "0") == "1"   # nur zum Debuggen
 
-SAMPLE_RATE = 16000
-BYTES_PER_SECOND = SAMPLE_RATE * 2
-MAX_UTTERANCE_SECONDS = 30            # Schutz gegen endlose Aufnahmen
-CHUNK_BYTES = 640                     # 20 ms je Nachricht zurück
+BYTES_PER_SECOND = 16000 * 2
+MAX_UTTERANCE_SECONDS = 30
+CHUNK_BYTES = 640                 # 20 ms je Nachricht
+MAX_AHEAD_SECONDS = 2.0           # höchstens so viel Ton vor der Echtzeit senden (Puffer im Gerät: 8 s)
+
+PHRASE_NOT_UNDERSTOOD = "Ich habe nichts verstanden. Versuch es noch einmal."
+PHRASE_ERROR = "Da hakt gerade etwas auf meiner Seite. Versuch es gleich noch einmal."
+
+
+class Engines:
+    """Einmal geladene Modelle, von allen Verbindungen gemeinsam genutzt."""
+
+    def __init__(self) -> None:
+        self.stt = Transcriber(BASE / "models" / "whisper")
+        self.tts = tts.create(BASE / "models" / "piper")
+        self.claude = anthropic.AsyncAnthropic()      # liest ANTHROPIC_API_KEY
+        self.system_prompt = (BASE / "persona.txt").read_text(encoding="utf-8").strip()
+        self.stt_lock = asyncio.Lock()                # ein Whisper-Lauf zur Zeit
+
+
+ENGINES: Engines | None = None
 
 
 def check_token(connection: ServerConnection, request: Request) -> Response | None:
@@ -45,61 +69,164 @@ def check_token(connection: ServerConnection, request: Request) -> Response | No
 
 
 async def send_json(ws: ServerConnection, **msg) -> None:
-    await ws.send(json.dumps(msg))
+    await ws.send(json.dumps(msg, ensure_ascii=False))
+
+
+class Session:
+    """Eine Verbindung zu einem Gerät."""
+
+    def __init__(self, ws: ServerConnection, engines: Engines) -> None:
+        self.ws = ws
+        self.e = engines
+        self.responder = ClaudeResponder(engines.claude, engines.system_prompt)
+        self.audio = bytearray()            # nur im Arbeitsspeicher, nie auf Platte
+        self.task: asyncio.Task | None = None
+
+    def cancel_reply(self) -> None:
+        if self.task and not self.task.done():
+            log.info("Antwort abgebrochen")
+            self.task.cancel()
+
+    async def speak_fixed(self, text: str) -> None:
+        await send_json(self.ws, type="state", state="speaking")
+        await self._send_paced(self.e.tts.stream(text))
+        await send_json(self.ws, type="audio_end")
+
+    async def _send_paced(self, pcms) -> None:
+        start = time.monotonic()
+        sent = 0
+        async for pcm in _aiter(pcms):
+            for i in range(0, len(pcm), CHUNK_BYTES):
+                ahead = sent / BYTES_PER_SECOND - (time.monotonic() - start)
+                if ahead > MAX_AHEAD_SECONDS:
+                    await asyncio.sleep(ahead - MAX_AHEAD_SECONDS)
+                chunk = pcm[i:i + CHUNK_BYTES]
+                await self.ws.send(chunk)
+                sent += len(chunk)
+
+    async def respond(self, pcm: bytes) -> None:
+        t0 = time.monotonic()
+        try:
+            await send_json(self.ws, type="state", state="thinking")
+            async with self.e.stt_lock:
+                text = await asyncio.to_thread(self.e.stt.transcribe, pcm)
+            t_stt = time.monotonic() - t0
+            log.info("Erkannt in %.2f s (%.1f s Ton): %s", t_stt, len(pcm) / BYTES_PER_SECOND,
+                     text if LOG_TRANSCRIPTS else f"{len(text)} Zeichen")
+            if not text:
+                await self.speak_fixed(PHRASE_NOT_UNDERSTOOD)
+                return
+            await send_json(self.ws, type="transcript", text=text)
+
+            sentences: asyncio.Queue[str | None] = asyncio.Queue()
+            audio: asyncio.Queue[bytes | None] = asyncio.Queue()
+
+            async def produce_text() -> None:
+                splitter = SentenceSplitter()
+                try:
+                    async for piece in self.responder.reply(text):
+                        for s in splitter.feed(piece):
+                            await sentences.put(s)
+                    for s in splitter.flush():
+                        await sentences.put(s)
+                finally:
+                    await sentences.put(None)
+
+            async def synthesize() -> None:
+                try:
+                    while (s := await sentences.get()) is not None:
+                        async for pcm_out in self.e.tts.stream(s):
+                            await audio.put(pcm_out)
+                finally:
+                    await audio.put(None)
+
+            async def send_audio() -> None:
+                first = True
+
+                async def gen():
+                    nonlocal first
+                    while (chunk := await audio.get()) is not None:
+                        if first:
+                            first = False
+                            log.info("Erster Ton %.2f s nach Ende der Aufnahme", time.monotonic() - t0)
+                            await send_json(self.ws, type="state", state="speaking")
+                        yield chunk
+
+                await self._send_paced(gen())
+
+            await asyncio.gather(produce_text(), synthesize(), send_audio())
+            await send_json(self.ws, type="audio_end")
+            log.info("Wortwechsel fertig nach %.2f s", time.monotonic() - t0)
+        except asyncio.CancelledError:
+            raise
+        except ConnectionClosed:
+            pass
+        except Exception:
+            log.exception("Fehler bei der Antwort")
+            try:
+                await self.speak_fixed(PHRASE_ERROR)
+            except Exception:
+                await send_json(self.ws, type="audio_end")
+
+
+async def _aiter(items):
+    if hasattr(items, "__aiter__"):
+        async for x in items:
+            yield x
+    else:
+        for x in items:
+            yield x
 
 
 async def handle(ws: ServerConnection) -> None:
     peer = ws.remote_address[0]
     log.info("Gerät verbunden: %s", peer)
-    await send_json(ws, type="hello", server="echo", version=1)
-
-    # Ton nur im Arbeitsspeicher, wird nach dem Zurückschicken verworfen
-    audio = bytearray()
-    started = 0.0
+    session = Session(ws, ENGINES)
+    await send_json(ws, type="hello", server="sprachassistent", version=2)
     try:
         async for msg in ws:
             if isinstance(msg, bytes):
-                if len(audio) + len(msg) <= MAX_UTTERANCE_SECONDS * BYTES_PER_SECOND:
-                    audio.extend(msg)
+                if len(session.audio) + len(msg) <= MAX_UTTERANCE_SECONDS * BYTES_PER_SECOND:
+                    session.audio.extend(msg)
                 continue
-
             try:
                 data = json.loads(msg)
             except json.JSONDecodeError:
                 log.warning("Ungültiges JSON von %s", peer)
                 continue
             kind = data.get("type")
-
             if kind == "hello":
-                log.info("Gerät meldet sich: %s, Audio %s", data.get("device"), data.get("audio"))
+                log.info("Gerät meldet sich: %s", data.get("device"))
             elif kind == "ping":
                 await send_json(ws, type="pong", t=data.get("t"))
             elif kind == "audio_start":
-                audio.clear()
-                started = time.monotonic()
+                session.cancel_reply()            # Unterbrechen: neue Frage beendet die alte Antwort
+                session.audio.clear()
+            elif kind == "audio_cancel":
+                session.audio.clear()             # zu kurz gedrückt, verwerfen
             elif kind == "audio_end":
-                seconds = len(audio) / BYTES_PER_SECOND
-                took = time.monotonic() - started if started else 0.0
-                log.info("Ton empfangen: %.2f s in %.2f s, schicke ihn zurück", seconds, took)
-                for i in range(0, len(audio), CHUNK_BYTES):
-                    await ws.send(bytes(audio[i : i + CHUNK_BYTES]))
-                await send_json(ws, type="audio_end")
-                audio.clear()
+                pcm = bytes(session.audio)
+                session.audio.clear()
+                session.cancel_reply()
+                session.task = asyncio.create_task(session.respond(pcm))
             else:
                 log.info("Unbekannter Nachrichtentyp: %s", kind)
     except ConnectionClosed:
         pass
     finally:
+        session.cancel_reply()
         log.info("Gerät getrennt: %s", peer)
 
 
 async def main() -> None:
+    global ENGINES
     if not DEVICE_TOKEN:
         raise SystemExit("DEVICE_TOKEN ist nicht gesetzt")
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        raise SystemExit("ANTHROPIC_API_KEY ist nicht gesetzt")
+    ENGINES = Engines()
     async with serve(
-        handle,
-        HOST,
-        PORT,
+        handle, HOST, PORT,
         process_request=check_token,
         compression=None,         # PCM lässt sich kaum komprimieren, spart CPU
         max_size=64 * 1024,
@@ -111,5 +238,7 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    for noisy in ("httpx", "httpx2", "huggingface_hub"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     asyncio.run(main())

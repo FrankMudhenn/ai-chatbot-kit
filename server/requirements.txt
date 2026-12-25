@@ -1,1 +1,6 @@
 websockets==17.4
+anthropic==2.25.0
+faster-whisper==1.2.1
+piper-tts==1.9.2
+httpx2==2.18.2
+numpy==2.5.5

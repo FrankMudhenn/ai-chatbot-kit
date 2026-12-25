@@ -30,10 +30,18 @@ static uint8_t s_cur_op;             // Opcode der laufenden Nachricht (für For
 static char s_text[TEXT_MAX + 1];
 static int s_text_len;
 
-static void post(net_event_kind_t kind, int value)
+static void post_text(net_event_kind_t kind, int value, const char *text)
 {
     net_event_t ev = {.kind = kind, .value = value};
+    if (text) {
+        strlcpy(ev.text, text, sizeof(ev.text));
+    }
     xQueueSend(s_events, &ev, 0);
+}
+
+static void post(net_event_kind_t kind, int value)
+{
+    post_text(kind, value, NULL);
 }
 
 static void handle_text(const char *text)
@@ -52,6 +60,16 @@ static void handle_text(const char *text)
             if (cJSON_IsNumber(t)) {
                 int64_t now = esp_timer_get_time() / 1000;
                 post(NET_EV_PONG, (int)(now - (int64_t)t->valuedouble));
+            }
+        } else if (strcmp(type->valuestring, "transcript") == 0) {
+            const cJSON *text = cJSON_GetObjectItemCaseSensitive(root, "text");
+            if (cJSON_IsString(text)) {
+                post_text(NET_EV_TRANSCRIPT, 0, text->valuestring);
+            }
+        } else if (strcmp(type->valuestring, "state") == 0) {
+            const cJSON *st = cJSON_GetObjectItemCaseSensitive(root, "state");
+            if (cJSON_IsString(st) && strcmp(st->valuestring, "speaking") == 0) {
+                post(NET_EV_SPEAKING, 0);
             }
         } else if (strcmp(type->valuestring, "hello") == 0) {
             ESP_LOGI(TAG, "Server meldet sich");

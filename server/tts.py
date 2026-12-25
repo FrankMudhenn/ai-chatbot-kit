@@ -1,0 +1,169 @@
+"""Sprachausgabe. Alle Varianten liefern PCM 16 Bit mono 16 kHz als Stücke.
+
+- GeminiSynthesizer: Cloud (Google Gemini TTS), gestreamt. Nur der Antworttext
+  verlässt das Heimnetz, kein Ton.
+- PiperSynthesizer: lokal, als Rückfall.
+"""
+
+import asyncio
+import base64
+import json
+import logging
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Protocol
+
+import httpx2
+import numpy as np
+
+log = logging.getLogger("sprachassistent.tts")
+
+TARGET_RATE = 16000
+
+
+class Synthesizer(Protocol):
+    def stream(self, text: str) -> AsyncIterator[bytes]:
+        ...
+
+
+class Resampler24to16:
+    """24 kHz -> 16 kHz mit Tiefpass (hoch um 2, filtern, runter um 3).
+    Behält den Zustand zwischen den Stücken, damit an den Grenzen nichts knackt."""
+
+    TAPS = 63
+
+    def __init__(self) -> None:
+        n = np.arange(self.TAPS) - (self.TAPS - 1) / 2
+        fc = 7600 / 48000                              # Grenzfrequenz bezogen auf 48 kHz
+        h = 2 * fc * np.sinc(2 * fc * n) * np.blackman(self.TAPS)
+        self._h = (h / h.sum() * 2).astype(np.float32)  # *2 gleicht das Auffüllen mit Nullen aus
+        self._hist = np.zeros(self.TAPS - 1, dtype=np.float32)
+        self._phase = 0
+        self._odd = b""
+
+    def process(self, pcm: bytes) -> bytes:
+        pcm = self._odd + pcm
+        cut = len(pcm) - (len(pcm) % 2)
+        pcm, self._odd = pcm[:cut], pcm[cut:]
+        if not pcm:
+            return b""
+        x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        up = np.zeros(2 * len(x), dtype=np.float32)
+        up[::2] = x
+        buf = np.concatenate([self._hist, up])
+        y = np.convolve(buf, self._h, mode="valid")
+        self._hist = buf[-(self.TAPS - 1):]
+        out = y[self._phase::3]
+        self._phase = (self._phase - len(y)) % 3
+        return np.clip(out, -32768, 32767).astype(np.int16).tobytes()
+
+
+class GeminiSynthesizer:
+    URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+    SOURCE_RATE = 24000          # 16000 lehnt die API ab (am 2026-12-25 geprüft)
+
+    def __init__(self) -> None:
+        self._key = os.environ["GEMINI_API_KEY"]
+        self._model = os.environ.get("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts")
+        self._voice = os.environ.get("GEMINI_VOICE", "Charon")
+        self._style = os.environ.get("GEMINI_TTS_STYLE", "")
+        self._client = httpx2.AsyncClient(timeout=httpx2.Timeout(30.0, connect=5.0))
+        log.info("Gemini-TTS: %s, Stimme %s", self._model, self._voice)
+
+    async def stream(self, text: str) -> AsyncIterator[bytes]:
+        item = {"type": "text", "text": text}
+        if self._style:
+            item["annotations"] = [{"type": "speech_metadata", "style": self._style}]
+        body = {
+            "model": self._model,
+            "input": [{"type": "user_input", "content": [item]}],
+            "response_format": {"type": "audio", "mime_type": "audio/l16"},
+            "generation_config": {"speech_config": [{"voice": self._voice}]},
+            "stream": True,
+        }
+        headers = {"x-goog-api-key": self._key, "Content-Type": "application/json"}
+        resampler = Resampler24to16()
+        async with self._client.stream("POST", self.URL, headers=headers, json=body) as r:
+            if r.status_code != 200:
+                detail = (await r.aread())[:300].decode(errors="replace")
+                raise RuntimeError(f"Gemini-TTS HTTP {r.status_code}: {detail}")
+            async for line in r.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    break
+                try:
+                    ev = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+                delta = ev.get("delta") or {}
+                if ev.get("event_type") == "step.delta" and delta.get("type") == "audio" and delta.get("data"):
+                    out = resampler.process(base64.b64decode(delta["data"]))
+                    if out:
+                        yield out
+                elif ev.get("event_type") == "error" or "error" in ev:
+                    raise RuntimeError(f"Gemini-TTS meldet Fehler: {str(ev)[:300]}")
+
+
+class PiperSynthesizer:
+    def __init__(self, model_dir: Path) -> None:
+        from piper_tts import PiperVoice          # GPL-3.0, nur als Abhängigkeit
+        name = os.environ.get("PIPER_VOICE", "de_DE-thorsten-low")
+        path = model_dir / f"{name}.onnx"
+        if not path.exists():
+            raise SystemExit(f"Stimme fehlt: {path}. Erst ./download_models.sh ausführen.")
+        self._voice = PiperVoice.load(path)
+        self._lock = asyncio.Lock()
+        log.info("Piper-Stimme %s geladen", name)
+
+    def _synthesize(self, text: str) -> bytes:
+        parts = []
+        for chunk in self._voice.synthesize(text):
+            samples = np.frombuffer(chunk.audio_int16_bytes, dtype=np.int16)
+            if chunk.sample_rate != TARGET_RATE:
+                n = int(len(samples) * TARGET_RATE / chunk.sample_rate)
+                samples = np.interp(np.linspace(0, len(samples), n, endpoint=False),
+                                    np.arange(len(samples)), samples).astype(np.int16)
+            parts.append(samples)
+        return np.concatenate(parts).tobytes() if parts else b""
+
+    async def stream(self, text: str) -> AsyncIterator[bytes]:
+        async with self._lock:
+            pcm = await asyncio.to_thread(self._synthesize, text)
+        if pcm:
+            yield pcm
+
+
+class FallbackSynthesizer:
+    """Nimmt die erste Variante und wechselt bei einem Fehler auf die zweite,
+    solange noch kein Ton dieses Satzes gesendet wurde."""
+
+    def __init__(self, primary: Synthesizer, fallback: Synthesizer) -> None:
+        self._primary = primary
+        self._fallback = fallback
+
+    async def stream(self, text: str) -> AsyncIterator[bytes]:
+        started = False
+        try:
+            async for chunk in self._primary.stream(text):
+                started = True
+                yield chunk
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            if started:
+                raise
+            log.warning("Sprachausgabe fällt auf Piper zurück: %s", e)
+        async for chunk in self._fallback.stream(text):
+            yield chunk
+
+
+def create(model_dir: Path) -> Synthesizer:
+    piper = PiperSynthesizer(model_dir)
+    if os.environ.get("TTS_ENGINE", "gemini") == "gemini" and os.environ.get("GEMINI_API_KEY"):
+        return FallbackSynthesizer(GeminiSynthesizer(), piper)
+    log.info("Sprachausgabe nur lokal mit Piper")
+    return piper

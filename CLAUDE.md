@@ -63,7 +63,7 @@ I2C-Adressen (7 Bit): ES8311 = 0x18, ES7210 = 0x41
 ## Architektur [Vorschlag]
 ```
 ESP32-S3  <-- WebSocket im LAN -->  Server  -->  Sprachmodell
-Ton, Display, Tasten                Whisper, Ablauf, Piper
+Ton, Display, Tasten                Whisper, Ablauf, Gemini-TTS
 ```
 
 **Firmware:** ESP-IDF mit `esp_codec_dev` für beide Audio-Chips. Der ESP32 nimmt auf, spielt ab und zeigt den Zustand an, mehr nicht.
@@ -71,11 +71,11 @@ Ton, Display, Tasten                Whisper, Ablauf, Piper
 **Server (Python):**
 1. Spracherkennung lokal mit `faster-whisper`
 2. Antwort über die Claude-API oder ein lokales Modell, hinter einer austauschbaren Schnittstelle
-3. Sprachausgabe lokal mit Piper (`piper-tts` 1.9.2, GPL-3.0, nur als Abhängigkeit), Stimme `de_DE-ramona-low` (16 kHz, vom Nutzer gewählt). Getestet und verworfen: die übrigen deutschen Piper-Stimmen und Kyutai Pocket TTS (Stimme „juergen“, knapp 3-fach Echtzeit auf der Container-CPU). Die Sprachausgabe bleibt austauschbar.
+3. Sprachausgabe über Google Gemini TTS (vom Nutzer entschieden am 2026-12-25): Modell `gemini-3.8-flash-lite-tts`, Stimme Charon, gestreamt über die Interactions-API (`/v1beta/interactions`), Ausgabe 24 kHz, auf dem Server auf 16 kHz umgerechnet (16 kHz lehnt die API ab). Schlüssel als `GEMINI_API_KEY` auf dem Server. Rückfall bei Fehlern: Piper lokal (`piper-tts` 1.9.2, GPL-3.0, nur als Abhängigkeit), Stimme `de_DE-thorsten-low`. Lokal getestet und verworfen, weil am Gerät kaum verständlich und ohne englische Aussprache: alle deutschen Piper-Stimmen einschließlich Ramona und Kyutai Pocket TTS. Die Sprachausgabe bleibt austauschbar.
 
-**Protokoll:** Ton binär als PCM, 16 Bit, mono, 16 kHz. Steuerung und Zustände als JSON. Die Abtastrate von Piper bei Bedarf auf dem Server umrechnen.
+**Protokoll:** Ton binär als PCM, 16 Bit, mono, 16 kHz. Steuerung und Zustände als JSON. Andere Abtastraten der Sprachausgabe rechnet der Server um.
 
-**Datenschutz:** Mit der Claude-API verlässt der erkannte Text samt Gesprächsverlauf das Heimnetz, mit einem lokalen Modell nichts.
+**Datenschutz:** Mit der Claude-API verlässt der erkannte Text samt Gesprächsverlauf das Heimnetz, mit einem lokalen Modell nichts. Mit Gemini TTS geht zusätzlich der Antworttext an Google (Paid Tier). Tonaufnahmen bleiben im Heimnetz.
 
 ## Verzeichnisse [Vorschlag]
 ```
@@ -90,7 +90,7 @@ Eine Etappe nach der anderen. Erst weitergehen, wenn der Nutzer den Test am Ger�
 1. ✅ **Hardware prüfen** (am Gerät bestätigt am 2026-12-25): I2C-Scan findet 0x18 und 0x41, das Display zeigt Text mit richtigen Farben und richtiger Ausrichtung, alle Tasten reagieren.
 2. ✅ **Ton** (am Gerät bestätigt am 2026-12-25): Testton abspielen, danach 3 Sekunden aufnehmen und wiedergeben.
 3. ✅ **Netz** (am Gerät bestätigt am 2026-12-25): WLAN mit automatischem Wiederverbinden, WebSocket zum Server, Ton hin und zurück.
-4. **Gespräch:** Taste halten, sprechen, loslassen, Antwort hören. Noch kein Aktivierungswort.
+4. ✅ **Gespräch** (am Gerät bestätigt am 2026-12-25): Taste halten, sprechen, loslassen, Antwort hören. Noch kein Aktivierungswort.
 5. **Anzeige:** Zustände bereit, hört zu, denkt, spricht und Fehler.
 6. **Alltag:** Einrichtung ohne neues Flashen, Lautstärke über UP/DOWN, Server startet automatisch.
 7. **Hausautomation:** Der Assistent steuert Home Assistant, auch Musik über Music Assistant (vom Nutzer ausdrücklich gewünscht, entschieden am 2026-12-25). Details siehe Abschnitt „Home Assistant“.

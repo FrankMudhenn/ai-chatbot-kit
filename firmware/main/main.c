@@ -1,7 +1,7 @@
-// Etappe 3: Netz.
-// WLAN mit Wiederverbinden, WebSocket zum Server, Ton hin und zurück.
-// BOOT: 3 s aufnehmen und zum Server streamen, der Server schickt den Ton zurück,
-// das Gerät spielt ihn ab. UP/DOWN: Lautstärke.
+// Etappe 4: Gespräch.
+// BOOT halten und sprechen, loslassen: Der Server erkennt die Frage, fragt Claude
+// und schickt die gesprochene Antwort zurück. BOOT während der Antwort unterbricht sie.
+// UP/DOWN: Lautstärke.
 
 #include <stdio.h>
 #include <string.h>
@@ -21,25 +21,29 @@
 #include "net.h"
 #include "wifi.h"
 
-static const char *TAG = "etappe3";
+static const char *TAG = "assistent";
 
-#define CHUNK_FRAMES   320                     // 20 ms
-#define REC_SECONDS    3
-#define RX_BUF_BYTES   (256 * 1024)            // 8 s Ton vom Server
-#define PREROLL_BYTES  (AUDIO_SAMPLE_RATE / 10 * 2)   // 100 ms vorpuffern
-#define VOLUME_START   70
-#define VOLUME_STEP    10
-#define PING_MS        5000
+#define CHUNK_FRAMES     320                            // 20 ms
+#define MAX_REC_SECONDS  30
+#define MIN_REC_FRAMES   (AUDIO_SAMPLE_RATE * 3 / 10)   // kürzer als 0,3 s: versehentlich gedrückt
+#define RX_BUF_BYTES     (256 * 1024)                   // 8 s Ton vom Server
+#define PREROLL_BYTES    (AUDIO_SAMPLE_RATE / 10 * 2)   // 100 ms vorpuffern
+#define WAIT_TIMEOUT_MS  30000                          // so lange höchstens auf eine Antwort warten
+#define VOLUME_START     70
+#define VOLUME_STEP      10
+#define PING_MS          5000
 
 #define S 2
+#define LINE_CHARS 26                                   // Zeichen je Zeile bei Schriftgröße 2
 
 typedef enum { ST_IDLE, ST_RECORDING, ST_WAITING, ST_PLAYING } state_t;
 
 static volatile state_t s_state = ST_IDLE;
-static volatile int s_rec_frames_left;
-static volatile bool s_server_done;            // audio_end vom Server erhalten
+static volatile bool s_stop_requested;      // BOOT losgelassen
+static volatile int s_rec_frames;
+static volatile bool s_server_done;         // audio_end vom Server erhalten
 static StreamBufferHandle_t s_rx_audio;
-static QueueHandle_t s_ui_q;                   // Zustandswechsel für die Anzeige
+static QueueHandle_t s_ui_q;                // Zustandswechsel für die Anzeige
 
 static void set_state(state_t st)
 {
@@ -58,17 +62,25 @@ static void mic_task(void *arg)
         if (s_state != ST_RECORDING) {
             continue;
         }
+        if (s_stop_requested || s_rec_frames >= AUDIO_SAMPLE_RATE * MAX_REC_SECONDS) {
+            if (s_rec_frames < MIN_REC_FRAMES) {
+                ESP_LOGI(TAG, "Zu kurz gedrückt, verworfen");
+                net_send_json("{\"type\":\"audio_cancel\"}");
+                set_state(ST_IDLE);
+                continue;
+            }
+            ESP_LOGI(TAG, "Aufnahme fertig (%.1f s), warte auf Antwort", (float)s_rec_frames / AUDIO_SAMPLE_RATE);
+            xStreamBufferReset(s_rx_audio);
+            s_server_done = false;
+            net_send_json("{\"type\":\"audio_end\"}");
+            set_state(ST_WAITING);
+            continue;
+        }
         for (int i = 0; i < CHUNK_FRAMES; i++) {
             mono[i] = stereo[2 * i];   // Mikrofon L, R ist praktisch gleich (Etappe 2)
         }
         net_send_audio(mono, CHUNK_FRAMES);
-        s_rec_frames_left -= CHUNK_FRAMES;
-        if (s_rec_frames_left <= 0) {
-            net_send_json("{\"type\":\"audio_end\"}");
-            ESP_LOGI(TAG, "Aufnahme fertig, warte auf Antwort");
-            s_server_done = false;
-            set_state(ST_WAITING);
-        }
+        s_rec_frames += CHUNK_FRAMES;
     }
 }
 
@@ -81,14 +93,13 @@ static void playback_task(void *arg)
     int carry = 0;   // ungerades Byte aus dem letzten Block
     while (true) {
         if (s_state == ST_WAITING) {
-            // vorpuffern, damit kleine Netzaussetzer nicht hörbar werden
-            if (xStreamBufferBytesAvailable(s_rx_audio) >= PREROLL_BYTES || s_server_done) {
-                if (xStreamBufferBytesAvailable(s_rx_audio) > 0) {
-                    set_state(ST_PLAYING);
-                } else {
-                    ESP_LOGW(TAG, "Server hat keinen Ton geschickt");
-                    set_state(ST_IDLE);
-                }
+            size_t avail = xStreamBufferBytesAvailable(s_rx_audio);
+            if (avail >= PREROLL_BYTES || (s_server_done && avail > 0)) {
+                carry = 0;
+                set_state(ST_PLAYING);
+            } else if (s_server_done) {
+                ESP_LOGW(TAG, "Server hat keinen Ton geschickt");
+                set_state(ST_IDLE);
             } else {
                 vTaskDelay(pdMS_TO_TICKS(10));
                 continue;
@@ -100,10 +111,14 @@ static void playback_task(void *arg)
         }
         size_t n = xStreamBufferReceive(s_rx_audio, buf + carry, CHUNK_FRAMES * 2, pdMS_TO_TICKS(50));
         n += carry;
+        if (s_state != ST_PLAYING) {   // während des Wartens unterbrochen
+            carry = 0;
+            continue;
+        }
         if (n < 2) {
             carry = (int)n;
             if (s_server_done && xStreamBufferIsEmpty(s_rx_audio)) {
-                ESP_LOGI(TAG, "Wiedergabe fertig");
+                ESP_LOGI(TAG, "Antwort fertig");
                 carry = 0;
                 set_state(ST_IDLE);
             }
@@ -134,37 +149,84 @@ static void show_line(int y, const char *text, uint16_t color, int scale)
 
 static void show_state(state_t st)
 {
-    static const char *names[] = {"BEREIT", "AUFNAHME", "WARTE...", "WIEDERGABE"};
-    show_line(28, names[st], st == ST_IDLE ? COLOR_GREEN : COLOR_YELLOW, 3);
+    static const char *names[] = {"BEREIT", "HOERE ZU", "DENKE...", "SPRICHT"};
+    static const uint16_t colors[] = {COLOR_GREEN, COLOR_RED, COLOR_YELLOW, COLOR_WHITE};
+    show_line(28, names[st], colors[st], 3);
+}
+
+// UTF-8 auf die Zeichen der eigenen Schrift abbilden (ä -> AE usw.).
+static void fold_ascii(const char *in, char *out, size_t size)
+{
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)in; *p && o + 3 < size; p++) {
+        if (*p < 0x80) {
+            out[o++] = (char)*p;
+            continue;
+        }
+        const char *rep = "?";
+        if (p[0] == 0xC3 && p[1]) {
+            switch (p[1]) {
+            case 0xA4: case 0x84: rep = "AE"; break;
+            case 0xB6: case 0x96: rep = "OE"; break;
+            case 0xBC: case 0x9C: rep = "UE"; break;
+            case 0x9F: rep = "SS"; break;
+            default: break;
+            }
+            p++;
+        } else {
+            while ((p[1] & 0xC0) == 0x80) {   // restliche Bytes des Zeichens überspringen
+                p++;
+            }
+        }
+        for (; *rep && o + 1 < size; rep++) {
+            out[o++] = *rep;
+        }
+    }
+    out[o] = '\0';
+}
+
+// Erkannte Frage auf bis zu 3 Zeilen umbrechen
+static void show_transcript(const char *utf8)
+{
+    char text[NET_TEXT_MAX * 2];
+    fold_ascii(utf8, text, sizeof(text));
+    const char *p = text;
+    for (int line = 0; line < 3; line++) {
+        char buf[LINE_CHARS + 1] = "";
+        while (*p == ' ') {
+            p++;
+        }
+        size_t len = strlen(p);
+        size_t take = len > LINE_CHARS ? LINE_CHARS : len;
+        if (len > LINE_CHARS) {
+            size_t cut = take;
+            while (cut > 0 && p[cut] != ' ') {
+                cut--;
+            }
+            if (cut > 0) {
+                take = cut;
+            }
+        }
+        memcpy(buf, p, take);
+        buf[take] = '\0';
+        p += take;
+        show_line(64 + line * 22, buf, COLOR_WHITE, S);
+    }
 }
 
 static void show_status(int ping_ms, int volume)
 {
     char line[48];
-    if (wifi_is_connected()) {
-        snprintf(line, sizeof(line), "WLAN: OK %d DBM", wifi_rssi());
-        show_line(64, line, COLOR_GREEN, S);
-        snprintf(line, sizeof(line), "IP: %s", wifi_ip());
-        show_line(86, line, COLOR_WHITE, S);
+    if (!wifi_is_connected()) {
+        snprintf(line, sizeof(line), "WLAN: SUCHE...");
+    } else if (!net_is_connected()) {
+        snprintf(line, sizeof(line), "WLAN %d  SERVER: AUS", wifi_rssi());
     } else {
-        show_line(64, "WLAN: SUCHE...", COLOR_RED, S);
-        show_line(86, "", COLOR_WHITE, S);
+        snprintf(line, sizeof(line), "WLAN %d  PING %d MS", wifi_rssi(), ping_ms);
     }
-    show_line(108, net_is_connected() ? "SERVER: OK" : "SERVER: GETRENNT",
-              net_is_connected() ? COLOR_GREEN : COLOR_RED, S);
-    if (ping_ms >= 0) {
-        snprintf(line, sizeof(line), "PING: %d MS", ping_ms);
-    } else {
-        snprintf(line, sizeof(line), "PING: -");
-    }
-    show_line(130, line, COLOR_WHITE, S);
-    net_stats_t st = net_stats();
-    snprintf(line, sizeof(line), "TX: %lu B  -%lu", (unsigned long)st.tx_bytes, (unsigned long)st.tx_dropped);
-    show_line(152, line, COLOR_GRAY, S);
-    snprintf(line, sizeof(line), "RX: %lu B  -%lu", (unsigned long)st.rx_bytes, (unsigned long)st.rx_dropped);
-    show_line(174, line, COLOR_GRAY, S);
+    show_line(152, line, net_is_connected() ? COLOR_GRAY : COLOR_RED, S);
     snprintf(line, sizeof(line), "LAUTSTAERKE: %d", volume);
-    show_line(196, line, COLOR_WHITE, S);
+    show_line(174, line, COLOR_GRAY, S);
 }
 
 // ---------- Start ----------
@@ -184,11 +246,23 @@ static i2c_master_bus_handle_t i2c_init(void)
     return bus;
 }
 
+static void start_recording(void)
+{
+    if (s_state == ST_WAITING || s_state == ST_PLAYING) {
+        ESP_LOGI(TAG, "Antwort unterbrochen");
+    }
+    xStreamBufferReset(s_rx_audio);
+    s_stop_requested = false;
+    s_rec_frames = 0;
+    net_send_json("{\"type\":\"audio_start\"}");   // beendet auf dem Server auch eine laufende Antwort
+    set_state(ST_RECORDING);
+}
+
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Etappe 3: Netz");
+    ESP_LOGI(TAG, "Etappe 4: Gespräch");
     ESP_ERROR_CHECK(display_init());
-    display_text(4, 4, "ETAPPE 3: NETZ", COLOR_WHITE, COLOR_BLACK, S);
+    display_text(4, 4, "SPRACHASSISTENT", COLOR_WHITE, COLOR_BLACK, S);
     show_line(28, "START...", COLOR_YELLOW, 3);
 
     if (audio_init(i2c_init()) != ESP_OK) {
@@ -200,7 +274,7 @@ void app_main(void)
 
     s_ui_q = xQueueCreate(8, sizeof(state_t));
     s_rx_audio = xStreamBufferCreateWithCaps(RX_BUF_BYTES, 1, MALLOC_CAP_SPIRAM);
-    QueueHandle_t net_q = xQueueCreate(16, sizeof(net_event_t));
+    QueueHandle_t net_q = xQueueCreate(8, sizeof(net_event_t));
     QueueHandle_t btn_q = xQueueCreate(8, sizeof(button_event_t));
     if (!s_ui_q || !s_rx_audio || !net_q || !btn_q) {
         show_line(28, "KEIN SPEICHER", COLOR_RED, 3);
@@ -216,10 +290,10 @@ void app_main(void)
     buttons_start(btn_q);
 
     show_state(ST_IDLE);
-    show_line(222, "BOOT=AUFNAHME 3S", COLOR_GRAY, S);
+    show_line(222, "BOOT HALTEN = SPRECHEN", COLOR_GRAY, S);
 
     int ping_ms = -1;
-    int64_t next_ping = 0, next_status = 0;
+    int64_t next_ping = 0, next_status = 0, wait_since = 0;
     while (true) {
         int64_t now = esp_timer_get_time() / 1000;
         if (!net_started && wifi_is_connected()) {
@@ -228,21 +302,18 @@ void app_main(void)
         }
 
         button_event_t b;
-        if (xQueueReceive(btn_q, &b, pdMS_TO_TICKS(20)) && b.pressed) {
-            if (b.id == BTN_BOOT) {
-                if (s_state != ST_IDLE) {
-                    ESP_LOGI(TAG, "Beschäftigt, BOOT ignoriert");
-                } else if (!net_is_connected()) {
+        if (xQueueReceive(btn_q, &b, pdMS_TO_TICKS(20))) {
+            if (b.id == BTN_BOOT && b.pressed) {
+                if (!net_is_connected()) {
                     ESP_LOGW(TAG, "Kein Server, BOOT ignoriert");
-                } else {
-                    net_reset_stats();
-                    xStreamBufferReset(s_rx_audio);
-                    net_send_json("{\"type\":\"audio_start\"}");
-                    s_rec_frames_left = AUDIO_SAMPLE_RATE * REC_SECONDS;
-                    ESP_LOGI(TAG, "Aufnahme %d s", REC_SECONDS);
-                    set_state(ST_RECORDING);
+                } else if (s_state != ST_RECORDING) {
+                    start_recording();
                 }
-            } else {
+            } else if (b.id == BTN_BOOT && !b.pressed) {
+                if (s_state == ST_RECORDING) {
+                    s_stop_requested = true;
+                }
+            } else if (b.pressed) {
                 volume += (b.id == BTN_UP) ? VOLUME_STEP : -VOLUME_STEP;
                 volume = volume < 0 ? 0 : (volume > 100 ? 100 : volume);
                 audio_set_volume(volume);
@@ -258,15 +329,21 @@ void app_main(void)
                 break;
             case NET_EV_DISCONNECTED:
                 ping_ms = -1;
-                if (s_state == ST_RECORDING || s_state == ST_WAITING) {
-                    s_server_done = true;   // nicht ewig warten
+                if (s_state == ST_RECORDING) {
+                    set_state(ST_IDLE);
                 }
+                s_server_done = true;   // nicht ewig auf eine Antwort warten
                 break;
             case NET_EV_AUDIO_END:
                 s_server_done = true;
                 break;
             case NET_EV_PONG:
                 ping_ms = ev.value;
+                break;
+            case NET_EV_TRANSCRIPT:
+                show_transcript(ev.text);
+                break;
+            case NET_EV_SPEAKING:
                 break;
             }
             next_status = 0;
@@ -275,7 +352,16 @@ void app_main(void)
         state_t st;
         while (xQueueReceive(s_ui_q, &st, 0)) {
             show_state(st);
-            next_status = 0;
+            if (st == ST_RECORDING) {
+                show_transcript("");
+            }
+            wait_since = (st == ST_WAITING) ? now : 0;
+        }
+        if (wait_since && s_state == ST_WAITING && now - wait_since > WAIT_TIMEOUT_MS) {
+            ESP_LOGW(TAG, "Keine Antwort vom Server");
+            show_transcript("KEINE ANTWORT VOM SERVER");
+            set_state(ST_IDLE);
+            wait_since = 0;
         }
 
         if (net_is_connected() && now >= next_ping && s_state == ST_IDLE) {
