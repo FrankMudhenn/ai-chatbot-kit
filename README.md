@@ -36,6 +36,8 @@ Ohne Gemini-Schlüssel liest Piper lokal vor. Die Websuche lässt sich mit `WEB_
 
 ## Hardware
 
+Zusammenbau und Verkabelung des Kits beschreibt die
+[Doku von LAFVIN](https://lafvin-ai-chatbot.readthedocs.io/en/latest/Tutorial/0.quick_start.html).
 Pinbelegung und Stolperfallen stehen in `firmware/main/board.h` und `CLAUDE.md`.
 Wichtig:
 
@@ -84,6 +86,7 @@ die neue Version beim nächsten Verbinden.
 - `docs/protocol.md`: Protokoll zwischen Gerät und Server
 - `docs/abhaengigkeiten.md`: Abhängigkeiten und ihre Lizenzen, auch die Einschränkung von ESP-SR
 - `CLAUDE.md`: Entscheidungen, Messwerte und Arbeitsweise
+- [Doku von LAFVIN](https://lafvin-ai-chatbot.readthedocs.io/en/latest/Tutorial/0.quick_start.html): Hardware, Zusammenbau, Verkabelung
 
 ## Lizenz
 
