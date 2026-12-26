@@ -109,6 +109,7 @@ class Session:
         self.audio = bytearray()            # nur im Arbeitsspeicher, nie auf Platte
         self.task: asyncio.Task | None = None
         self.unduck_task: asyncio.Task | None = None
+        self.source = "button"              # wie die laufende Aufnahme gestartet wurde
 
     def responder(self) -> ClaudeResponder:
         r = self.e.responders.get(self.device)
@@ -176,7 +177,12 @@ class Session:
             log.info("Erkannt in %.2f s (%.1f s Ton): %s", t_stt, len(pcm) / BYTES_PER_SECOND,
                      text if LOG_TRANSCRIPTS else f"{len(text)} Zeichen")
             if not text:
-                await self.speak_fixed(PHRASE_NOT_UNDERSTOOD, turn)
+                if self.source == "wake":
+                    # vermutlich Fehlauslösung des Aktivierungsworts: still zurück in Bereitschaft
+                    log.info("Nichts erkannt nach Aktivierungswort, keine Antwort")
+                    await send_json(self.ws, type="audio_end")
+                else:
+                    await self.speak_fixed(PHRASE_NOT_UNDERSTOOD, turn)
                 return
             await send_json(self.ws, type="transcript", text=text)
 
@@ -317,6 +323,7 @@ async def handle(ws: ServerConnection) -> None:
             elif kind == "audio_start":
                 session.cancel_reply()            # Unterbrechen: neue Frage beendet die alte Antwort
                 session.audio.clear()
+                session.source = "wake" if data.get("source") == "wake" else "button"
                 session.duck()
             elif kind == "audio_cancel":
                 session.audio.clear()             # zu kurz gedrückt, verwerfen

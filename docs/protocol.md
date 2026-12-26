@@ -18,7 +18,7 @@ Binäre Nachrichten: PCM, 16 Bit signed little-endian, mono, 16 kHz. In beide Ri
 | Server → Gerät | `{"type":"ota","version":"..."}` | der Server hat eine andere Firmware; das Gerät lädt sie im Ruhezustand über `GET /firmware.bin` (gleicher Host und Port, gleiches Bearer-Token) und startet neu |
 | Gerät → Server | `{"type":"ping","t":<ms>}` | Messung der Umlaufzeit |
 | Server → Gerät | `{"type":"pong","t":<ms>}` | gleicher Wert `t` zurück |
-| Gerät → Server | `{"type":"audio_start"}` | Beginn einer Aufnahme |
+| Gerät → Server | `{"type":"audio_start","source":"wake"}` | Beginn einer Aufnahme; `source` ist `wake` (Aktivierungswort) oder `button` (Taste). Erkennt der Server bei `wake` keinen Text, antwortet er nicht. |
 | Gerät → Server | `{"type":"audio_end"}` | Ende der Aufnahme, kommt nach dem letzten Tonblock |
 | Gerät → Server | `{"type":"audio_cancel"}` | Aufnahme verwerfen (Taste kürzer als 0,3 s gedrückt) |
 | Server → Gerät | `{"type":"state","state":"thinking"}` | Server erkennt und überlegt |

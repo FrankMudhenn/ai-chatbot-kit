@@ -246,7 +246,10 @@ static void start_recording(bool preroll)
     s_stop_requested = false;
     s_rec_frames = 0;
     s_cancel_requested = false;
-    net_send_json("{\"type\":\"audio_start\"}");
+    // preroll = Taste (Vorlauf mitschicken), sonst Aktivierungswort;
+    // nach dem Aktivierungswort schweigt der Server bei leerer Erkennung
+    net_send_json(preroll ? "{\"type\":\"audio_start\",\"source\":\"button\"}"
+                          : "{\"type\":\"audio_start\",\"source\":\"wake\"}");
     s_send_preroll = preroll;   // beendet auf dem Server auch eine laufende Antwort
     set_state(ST_RECORDING);
 }
