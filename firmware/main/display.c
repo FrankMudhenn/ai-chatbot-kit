@@ -214,11 +214,7 @@ void display_set_brightness(int percent, int fade_ms)
     } else {
         err = ledc_set_duty_and_update(BL_MODE, BL_CHANNEL, duty, 0);
     }
-    ESP_LOGI(TAG, "Licht %d %% (Tastgrad %lu/%d, vorher %lu): %s", percent, (unsigned long)duty, BL_MAX,
-             (unsigned long)ledc_get_duty(BL_MODE, BL_CHANNEL), esp_err_to_name(err));
-}
-
-void display_log_brightness(void)
-{
-    ESP_LOGI(TAG, "Licht jetzt: Tastgrad %lu/%d", (unsigned long)ledc_get_duty(BL_MODE, BL_CHANNEL), BL_MAX);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Hintergrundlicht %d %%: %s", percent, esp_err_to_name(err));
+    }
 }

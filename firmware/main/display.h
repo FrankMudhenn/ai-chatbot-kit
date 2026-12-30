@@ -26,4 +26,3 @@ void display_image(int x, int y, int w, int h, const void *src, int stride);
 
 // Hintergrundlicht 0..100 %, mit fade_ms > 0 als sanfter Übergang (kehrt sofort zurück)
 void display_set_brightness(int percent, int fade_ms);
-void display_log_brightness(void);

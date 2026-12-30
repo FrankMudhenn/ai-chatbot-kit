@@ -74,7 +74,8 @@ Waveshare-Doku und Schaltplan, abgeglichen mit der Xiaozhi-Board-Konfiguration (
   OpenAI-generiert, vom Nutzer zur Veröffentlichung freigegeben, Herkunft in README genannt).
   Mund folgt dem Pegel der Antwort, Zustände als farbiger Rahmen, kein Gesprächstext.
   Ruhezustand (vom Nutzer gewählt am 2026-12-30): blinzeln und „hm“, nach 20 s ohne Gespräch
-  Einschlafen (Atmen, „Z“, Hintergrundlicht 60 %, quadratisch auf den Tastgrad abgebildet).
+  Einschlafen (Atmen, „Z“, Hintergrundlicht 15 %, quadratisch also etwa 2 % Tastgrad; 60 % und
+  damit 36 % Tastgrad sahen am Gerät nicht dunkler aus, 15 % vom Nutzer bestätigt).
   Verworfen: Bildstörungen (sahen nach echtem Fehler aus) und Kopfdrehen.
   Der ES7210 antwortet nach einem Neustart ohne Stromunterbrechung manchmal nicht (3 von etwa
   6 Starts am 2026-12-30). Die Firmware versucht es deshalb bis zu fünfmal und startet sonst neu.

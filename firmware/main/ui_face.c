@@ -10,7 +10,7 @@
 //
 // Im Ruhezustand blinzelt er und macht ab und zu "hm" mit dem Mund. Nach 20 s ohne
 // Gespräch schläft er ein (manchmal mit Gähnen): Augen zu, Atmen mit dem Mund, aufsteigende
-// "Z", Hintergrundlicht auf 60 %. "Hey Buddy", eine Taste oder eine Antwort weckt ihn sofort.
+// "Z", Hintergrundlicht stark gedimmt. "Hey Buddy", eine Taste oder eine Antwort weckt ihn sofort.
 // Bilder und Zeiten nach dem Schlaf-Paket des Grafikers (assets/face/sleep).
 
 #include "ui.h"
@@ -37,7 +37,7 @@ extern const uint8_t face_data_start[] asm("_binary_face_data_bin_start");
 #define HM_MAX_MS       15000
 #define SLEEP_AFTER_MS  20000     // so lange ohne Gespräch, dann schläft er ein
 #define YAWN_CHANCE     40        // Prozent: vor dem Einschlafen gähnen
-#define SLEEP_BRIGHT    15        // Hintergrundlicht im Schlaf in Prozent
+#define SLEEP_BRIGHT    15        // Hintergrundlicht im Schlaf in Prozent (60 % sah man kaum)
 #define Z_PAUSE_MIN_MS  3000      // Pause zwischen zwei aufsteigenden "Z"
 #define Z_PAUSE_MAX_MS  8000
 
@@ -342,7 +342,6 @@ static bool idle_tick(int64_t now)
                 s_sleep_step++;
             } else {
                 s_sleep = ASLEEP;
-                display_log_brightness();
                 s_sleep_step = 0;
                 draw_mouth(s_breath_seq[0].mouth);
                 s_sleep_until = now + s_breath_seq[0].ms;
