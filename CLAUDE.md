@@ -76,8 +76,10 @@ Waveshare-Doku und Schaltplan, abgeglichen mit der Xiaozhi-Board-Konfiguration (
   Ruhezustand (vom Nutzer gewählt am 2026-12-30): blinzeln und „hm“, nach 20 s ohne Gespräch
   Einschlafen (Atmen, „Z“, Hintergrundlicht 60 %, quadratisch auf den Tastgrad abgebildet).
   Verworfen: Bildstörungen (sahen nach echtem Fehler aus) und Kopfdrehen.
-  Offen: Nach einem Reset über USB antwortete der ES7210 zweimal nicht (Anzeige „AUDIO“),
-  erst Abziehen des Kabels half. Nach Updates über WLAN bisher nicht aufgetreten.
+  Der ES7210 antwortet nach einem Neustart ohne Stromunterbrechung manchmal nicht (3 von etwa
+  6 Starts am 2026-12-30). Die Firmware versucht es deshalb bis zu fünfmal und startet sonst neu.
+- Touch CST816D (Chip-ID 0xB6) an I2C 0x15, INT GPIO 48, RST GPIO 47. Zweimal Tippen wirkt wie
+  das Aktivierungswort (vom Nutzer gewünscht am 2026-12-30), Erkennung per Software.
 - Gerätename ws154-s3, Firmware-Image auf dem Server firmware/ws154.bin.
 - Aktivierungswort „Hey Buddy“ (wn10_en_heybuddy, Schwelle des Modells), vom Nutzer am 2026-12-30
   zum Ausprobieren gewählt, weil „Computer“ hier schlecht reagierte. Das LAFVIN-Kit behält
