@@ -151,3 +151,22 @@ void display_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int sca
     }
     xSemaphoreGive(s_lock);
 }
+
+void display_image(int x, int y, int w, int h, const void *src, int stride)
+{
+    if (w <= 0 || h <= 0 || w > BOARD_LCD_W) {
+        return;
+    }
+    const uint8_t *p = src;
+    const int rows = BUF_PIXELS / w;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int row = 0; row < h; row += rows) {
+        int n = h - row < rows ? h - row : rows;
+        for (int i = 0; i < n; i++) {
+            // aus dem Flash in den DMA-fähigen Puffer kopieren
+            memcpy(s_buf + i * w, p + ((size_t)(row + i) * stride) * 2, (size_t)w * 2);
+        }
+        blit(x, y + row, w, n);
+    }
+    xSemaphoreGive(s_lock);
+}

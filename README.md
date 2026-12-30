@@ -1,7 +1,8 @@
 # Sprachassistent für das LAFVIN AI Chatbot Kit
 
 Eigene Firmware und eigener Server für das LAFVIN AI Chatbot Kit (ESP32-S3 N16R8 mit
-ES8311, ES7210 und ST7789-Display). Kein Hersteller-Clouddienst: Das Gerät spricht nur mit
+ES8311, ES7210 und ST7789-Display). Die Firmware läuft auch auf dem Waveshare
+ESP32-S3-Touch-LCD-1.54, dort mit einem sprechenden Gesicht auf dem Display. Kein Hersteller-Clouddienst: Das Gerät spricht nur mit
 einem Server im eigenen Netz. Der Assistent versteht und spricht Deutsch.
 
 ```
@@ -38,11 +39,16 @@ Ohne Gemini-Schlüssel liest Piper lokal vor. Die Websuche lässt sich mit `WEB_
 
 Zusammenbau und Verkabelung des Kits beschreibt die
 [Doku von LAFVIN](https://lafvin-ai-chatbot.readthedocs.io/en/latest/Tutorial/0.quick_start.html).
-Pinbelegung und Stolperfallen stehen in `firmware/main/board.h` und `CLAUDE.md`.
+Pinbelegung und Stolperfallen stehen in `firmware/main/board_lafvin.h` und `CLAUDE.md`.
 Wichtig:
 
 - zum Flashen den **UART-Port** (CP210x) nehmen, nicht den nativen USB-Port (dessen D+/D- sind die Tasten UP/DOWN)
 - Stromversorgung mit mindestens 2 A, bei voller Lautstärke bricht sonst die Spannung ein
+
+Zweites Board: [Waveshare ESP32-S3-Touch-LCD-1.54](https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.54)
+(im Gehäuse, Pins in `firmware/main/board_waveshare_154.h`). Geflasht wird über den einen
+USB-C-Port. Tasten: mittlere Taste halten = sprechen, Plus/Minus = Lautstärke, Plus und
+Minus 3 s = Einrichtung. Touch, Lagesensor, SD-Karte und Akku nutzt die Firmware nicht.
 
 ## Server einrichten
 
@@ -68,18 +74,23 @@ ESP-IDF v5.5.7.
 ```bash
 . ~/esp/esp-idf/export.sh
 cd firmware
-idf.py set-target esp32s3       # nur beim ersten Mal
-idf.py build
-idf.py -p /dev/ttyUSB0 flash    # das erste Mal über USB (Partitionstabelle, Modell)
+./build_board.sh lafvin                               # LAFVIN-Kit, Ordner build/
+./build_board.sh lafvin -p /dev/ttyUSB0 flash         # das erste Mal über USB (Partitionstabelle, Modell)
+./build_board.sh ws154                                # Waveshare 1.54, Ordner build-ws154/
+./build_board.sh ws154 -p /dev/ttyACM0 flash
 ```
+
+Das Board steht in der Einstellung `Sprachassistent -> Board` (menuconfig);
+`build_board.sh` setzt sie über `sdkconfig.defaults.ws154`.
 
 `firmware/secrets.env` (Vorlage `secrets.env.example`) ist optional. Ohne sie startet das
 Gerät in der Einrichtung: Es öffnet das WLAN `ASSISTENT-XXXX`, das Passwort steht auf dem
 Display, die Einstellungsseite ist `http://192.168.4.1`. Später startet die Einrichtung,
 wenn UP und DOWN 3 Sekunden zusammen gehalten werden.
 
-Updates danach über WLAN: `idf.py build`, dann `./deploy_ota.sh <ssh-ziel>`. Das Gerät holt
-die neue Version beim nächsten Verbinden.
+Updates danach über WLAN: `./build_board.sh <board>`, dann `./deploy_ota.sh <ssh-ziel> <board>`.
+Der Server hält je Board ein Image (`server/firmware/<board>.bin`); jedes Gerät holt beim
+nächsten Verbinden die Version für sein Board.
 
 ## Doku
 
@@ -87,6 +98,12 @@ die neue Version beim nächsten Verbinden.
 - `docs/abhaengigkeiten.md`: Abhängigkeiten und ihre Lizenzen, auch die Einschränkung von ESP-SR
 - `CLAUDE.md`: Entscheidungen, Messwerte und Arbeitsweise
 - [Doku von LAFVIN](https://lafvin-ai-chatbot.readthedocs.io/en/latest/Tutorial/0.quick_start.html): Hardware, Zusammenbau, Verkabelung
+
+## Grafiken
+
+Das sprechende Gesicht auf dem Waveshare-Board („Digitalmoderator“, `firmware/assets/face`):
+The graphical assets were created using OpenAI's image generation tools and are inspired
+by 1980s low-poly CGI aesthetics.
 
 ## Lizenz
 

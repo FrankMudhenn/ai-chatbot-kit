@@ -60,6 +60,21 @@ I2C-Adressen (7 Bit): ES8311 = 0x18, ES7210 = 0x41
 - Messwerte aus Etappe 2: Sprache aus etwa 30 cm Abstand ergibt bei 30 dB Mikrofonverstärkung rund -31 dBFS RMS, Spitzen um 20 %. Mikrofon L und R liefern praktisch dasselbe Signal, ein Kanal genügt. Der Testton mit 25 % Aussteuerung ist bei Lautstärke 100 nur mäßig laut. Die Standardkurve von esp_codec_dev (1..100 entspricht -49,5..0 dB) lässt die untere Hälfte fast unhörbar, die Kurve in Etappe 6 anpassen.
 - An GPIO 48 hängt neben PA_EN auch die WS2812-RGB-LED der Hauptplatine (am Gerät geprüft). Jeder Pegelwechsel an PA_EN ist für die LED ein Datenbit, und Daten an die LED schalten den Verstärker kurz. Deshalb die LED beim Start einmal ausschalten, PA_EN danach möglichst eingeschaltet lassen und über den ES8311 stumm schalten.
 
+## Zweites Board: Waveshare ESP32-S3-Touch-LCD-1.54 (seit 2026-12-30)
+Im Gehäuse, nur ein USB-C-Port, darüber Flashen und Log (USB-Serial/JTAG). Werks-Firmware
+(Testprogramm von Waveshare und Xiaozhi 2.0.5) vor dem ersten Flashen vollständig gesichert,
+liegt lokal beim Nutzer (nicht im Repo). Pins in `firmware/main/board_waveshare_154.h`, aus
+Waveshare-Doku und Schaltplan, abgeglichen mit der Xiaozhi-Board-Konfiguration (MIT, nur Fakten).
+- ES8311 0x18, ES7210 0x40. Mikrofone an MIC1/MIC2, Lautsprecher über Teiler an MIC3.
+  TDM-Reihenfolge MIC1, MIC3, MIC2, MIC4 (am Gerät gemessen): Mikrofon Kanal 0, Referenz Kanal 1.
+  Referenz bei Ton -54 dBFS (LAFVIN -22), Wirkung auf die Echounterdrückung noch ungeprüft.
+- Tasten aktiv low: Mitte GPIO 5 (halten = sprechen), Plus GPIO 4, Minus GPIO 0 (BOOT).
+- Kein Akku (vom Nutzer entschieden): BAT_EN (GPIO 2) bleibt unberührt.
+- Anzeige: sprechendes Gesicht „Digitalmoderator“ (ui_face.c, Grafiken in firmware/assets/face,
+  OpenAI-generiert, vom Nutzer zur Veröffentlichung freigegeben, Herkunft in README genannt).
+  Mund folgt dem Pegel der Antwort, Zustände als farbiger Rahmen, kein Gesprächstext.
+- Gerätename ws154-s3, Firmware-Image auf dem Server firmware/ws154.bin.
+
 ## Architektur [Vorschlag]
 ```
 ESP32-S3  <-- WebSocket im LAN -->  Server  -->  Sprachmodell
