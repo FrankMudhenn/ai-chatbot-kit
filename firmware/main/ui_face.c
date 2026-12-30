@@ -342,6 +342,7 @@ static bool idle_tick(int64_t now)
                 s_sleep_step++;
             } else {
                 s_sleep = ASLEEP;
+                display_log_brightness();
                 s_sleep_step = 0;
                 draw_mouth(s_breath_seq[0].mouth);
                 s_sleep_until = now + s_breath_seq[0].ms;
