@@ -144,6 +144,7 @@ static void wake_up(void)
     if (s_sleep == AWAKE) {
         return;
     }
+    ESP_LOGI("ui", "wacht auf");
     z_show(-1);
     s_sleep = AWAKE;
     draw_eyes(FACE_EYES_OPEN);

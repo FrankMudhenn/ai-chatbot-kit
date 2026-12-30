@@ -208,9 +208,12 @@ void display_set_brightness(int percent, int fade_ms)
     // Tastgrad abbilden, sonst wirkt 60 % fast wie 100 %
     uint32_t duty = (uint32_t)BL_MAX * percent * percent / 10000;
     ledc_fade_stop(BL_MODE, BL_CHANNEL);   // laufenden Übergang abbrechen statt darauf zu warten
+    esp_err_t err;
     if (fade_ms > 0) {
-        ledc_set_fade_time_and_start(BL_MODE, BL_CHANNEL, duty, fade_ms, LEDC_FADE_NO_WAIT);
+        err = ledc_set_fade_time_and_start(BL_MODE, BL_CHANNEL, duty, fade_ms, LEDC_FADE_NO_WAIT);
     } else {
-        ledc_set_duty_and_update(BL_MODE, BL_CHANNEL, duty, 0);
+        err = ledc_set_duty_and_update(BL_MODE, BL_CHANNEL, duty, 0);
     }
+    ESP_LOGI(TAG, "Licht %d %% (Tastgrad %lu/%d, vorher %lu): %s", percent, (unsigned long)duty, BL_MAX,
+             (unsigned long)ledc_get_duty(BL_MODE, BL_CHANNEL), esp_err_to_name(err));
 }
