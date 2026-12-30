@@ -71,24 +71,36 @@ class Engines:
 ENGINES: Engines | None = None
 
 
-FIRMWARE = Firmware(BASE / "firmware" / "sprachassistent.bin")
+BOARDS = ("lafvin", "ws154")             # Firmware je Board: firmware/<board>.bin
+FIRMWARE = {b: Firmware(BASE / "firmware" / f"{b}.bin") for b in BOARDS}
+LEGACY_BOARD = "lafvin"                 # Geräte ohne Board-Angabe und der alte Pfad /firmware.bin
+
+
+def firmware_for_path(path: str) -> Firmware | None:
+    if path == "/firmware.bin":
+        return FIRMWARE[LEGACY_BOARD]
+    for b in BOARDS:
+        if path == f"/firmware/{b}.bin":
+            return FIRMWARE[b]
+    return None
 
 
 def check_token(connection: ServerConnection, request: Request) -> Response | None:
     """Prüft das Bearer-Token schon beim Verbindungsaufbau. /ws: WebSocket,
-    /firmware.bin: Image für das Update über WLAN (nur mit Token)."""
-    if request.path not in ("/ws", "/firmware.bin"):
+    /firmware/<board>.bin: Image für das Update über WLAN (nur mit Token)."""
+    fw = firmware_for_path(request.path)
+    if request.path != "/ws" and fw is None:
         return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
     auth = request.headers.get("Authorization", "")
     token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
     if not DEVICE_TOKEN or not hmac.compare_digest(token.encode(), DEVICE_TOKEN.encode()):
         log.warning("Verbindung von %s abgelehnt: falsches Token", connection.remote_address[0])
         return connection.respond(HTTPStatus.UNAUTHORIZED, "Unauthorized\n")
-    if request.path == "/firmware.bin":
-        data = FIRMWARE.data()
+    if fw is not None:
+        data = fw.data()
         if not data:
             return connection.respond(HTTPStatus.NOT_FOUND, "No firmware\n")
-        log.info("Firmware %s an %s", FIRMWARE.version(), connection.remote_address[0])
+        log.info("Firmware %s (%s) an %s", fw.version(), fw.path.name, connection.remote_address[0])
         headers = Headers({"Content-Type": "application/octet-stream", "Content-Length": str(len(data)),
                            "Connection": "close"})
         return Response(200, "OK", headers, data)
@@ -311,10 +323,12 @@ async def handle(ws: ServerConnection) -> None:
                 continue
             kind = data.get("type")
             if kind == "hello":
-                log.info("Gerät meldet sich: %s", data.get("device"))
+                log.info("Gerät meldet sich: %s (Board %s)", data.get("device"), data.get("board", "?"))
                 if isinstance(data.get("device"), str) and data["device"]:
                     session.device = data["device"][:64]
-                fw, available = data.get("fw"), FIRMWARE.version()
+                board = data.get("board", LEGACY_BOARD)
+                image = FIRMWARE.get(board) if isinstance(board, str) else None
+                fw, available = data.get("fw"), image.version() if image else None
                 if isinstance(fw, str) and available and fw != available:
                     log.info("Gerät hat Firmware %s, biete %s an", fw[:40], available)
                     await send_json(ws, type="ota", version=available)

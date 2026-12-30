@@ -1,20 +1,23 @@
 #include "ui.h"
 #include <stdio.h>
 #include <string.h>
+#include "board.h"
 #include "display.h"
 #include "esp_timer.h"
 
-// Aufteilung des Bildschirms (320 x 240)
+// Aufteilung des Bildschirms (320 x 240 beim LAFVIN-Kit, 240 x 240 beim Waveshare 1.54)
+#define SCREEN_W     BOARD_LCD_W
+#define SCREEN_H     BOARD_LCD_H
 #define BAR_H        24
-#define ICON_CX      58
+#define ICON_CX      (SCREEN_W >= 320 ? 58 : 54)
 #define ICON_CY      76
 #define ICON_R       36
-#define LABEL_X      116
+#define LABEL_X      (SCREEN_W >= 320 ? 116 : 96)   // 240 px: "HOERT ZU" in Größe 3 passt genau
 #define TEXT_Y       128
 #define TEXT_LINE_H  19
 #define TEXT_LINES   6
 #define TEXT_SCALE   2
-#define LINE_CHARS   26          // 320 px / 12 px je Zeichen
+#define LINE_CHARS   ((SCREEN_W - 4) / 12)   // 12 px je Zeichen
 
 #define REVEAL_CPS    26          // Antworttext ungefähr im Sprechtempo zeigen (Zeichen je Sekunde)
 #define PENDING_MAX   1024
@@ -128,7 +131,7 @@ void ui_set_status(bool wifi, int rssi, bool server, int ping_ms, int volume)
     if (volume != last_vol) {
         char buf[16];
         snprintf(buf, sizeof(buf), "VOL %3d", volume);
-        display_text(320 - 7 * 12 - 4, 5, buf, COLOR_WHITE, COLOR_DGRAY, 2);
+        display_text(SCREEN_W - 7 * 12 - 4, 5, buf, COLOR_WHITE, COLOR_DGRAY, 2);
         last_vol = volume;
     }
 }
@@ -169,17 +172,17 @@ void ui_set_mode(ui_mode_t mode, const char *detail)
     s_level = 0;
     draw_icon_static();
 
-    display_fill_rect(LABEL_X, 48, 320 - LABEL_X, 21, COLOR_BLACK);
+    display_fill_rect(LABEL_X, 48, SCREEN_W - LABEL_X, 21, COLOR_BLACK);
     bool connecting = mode == UI_THINKING && detail && strncmp(detail, "VERBINDE", 8) == 0;
     display_text(LABEL_X, 48, connecting ? "START" : labels[mode], colors[mode], COLOR_BLACK, 3);
     char line[LINE_CHARS + 1] = "";
     if (detail) {
         fold_ascii(detail, line, sizeof(line));
-        line[(320 - LABEL_X) / 12] = '\0';
+        line[(SCREEN_W - LABEL_X) / 12] = '\0';
     } else if (mode == UI_READY) {
         strcpy(line, "SAG COMPUTER");
     }
-    display_fill_rect(LABEL_X, 80, 320 - LABEL_X, 14, COLOR_BLACK);
+    display_fill_rect(LABEL_X, 80, SCREEN_W - LABEL_X, 14, COLOR_BLACK);
     display_text(LABEL_X, 80, line, COLOR_GRAY, COLOR_BLACK, 2);
     s_next_frame = 0;
 }
@@ -267,7 +270,7 @@ static int s_col;                // Länge der aktuellen (letzten) Zeile
 static void draw_line(int i)
 {
     int y = TEXT_Y + i * TEXT_LINE_H;
-    display_fill_rect(0, y, 320, TEXT_LINE_H, COLOR_BLACK);
+    display_fill_rect(0, y, SCREEN_W, TEXT_LINE_H, COLOR_BLACK);
     display_text(4, y + 2, s_lines[i], s_line_color[i], COLOR_BLACK, TEXT_SCALE);
 }
 
@@ -277,7 +280,7 @@ void ui_clear_text(void)
     memset(s_lines, 0, sizeof(s_lines));
     s_nlines = 0;
     s_col = 0;
-    display_fill_rect(0, TEXT_Y, 320, 240 - TEXT_Y, COLOR_BLACK);
+    display_fill_rect(0, TEXT_Y, SCREEN_W, SCREEN_H - TEXT_Y, COLOR_BLACK);
 }
 
 static void new_line(uint16_t color)
@@ -401,8 +404,8 @@ static void reveal(int64_t now, bool all)
 
 void ui_init(void)
 {
-    display_fill_rect(0, 0, 320, 240, COLOR_BLACK);
-    display_fill_rect(0, 0, 320, BAR_H, COLOR_DGRAY);
+    display_fill_rect(0, 0, SCREEN_W, SCREEN_H, COLOR_BLACK);
+    display_fill_rect(0, 0, SCREEN_W, BAR_H, COLOR_DGRAY);
     ui_set_status(false, 0, false, -1, 0);
     ui_set_mode(UI_READY, "START...");
 }

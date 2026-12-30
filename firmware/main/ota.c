@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "board.h"
 #include <stdio.h>
 #include <string.h>
 #include "config.h"
@@ -30,7 +31,7 @@ static esp_err_t add_auth(esp_http_client_handle_t client)
     return esp_http_client_set_header(client, "Authorization", s_auth);
 }
 
-// ws://host:port/ws  ->  http://host:port/firmware.bin
+// ws://host:port/ws  ->  http://host:port/firmware/<board>.bin
 static bool build_url(char *out, size_t size)
 {
     const char *url = config_get()->server_url;
@@ -46,7 +47,7 @@ static bool build_url(char *out, size_t size)
         return false;
     }
     size_t host_len = strcspn(rest, "/");
-    return snprintf(out, size, "%s%.*s/firmware.bin", scheme, (int)host_len, rest) < (int)size;
+    return snprintf(out, size, "%s%.*s/firmware/" BOARD_NAME ".bin", scheme, (int)host_len, rest) < (int)size;
 }
 
 static void ota_task(void *arg)

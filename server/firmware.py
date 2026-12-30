@@ -1,5 +1,5 @@
-"""Firmware-Updates über WLAN: Der Server hält ein Image bereit (firmware/sprachassistent.bin,
-nicht im Repo) und bietet es Geräten an, die sich mit einer anderen Version melden.
+"""Firmware-Updates über WLAN: Der Server hält je Board ein Image bereit (firmware/<board>.bin,
+nicht im Repo) und bietet es Geräten dieses Boards an, die sich mit einer anderen Version melden.
 
 Die Version steht im Image selbst (esp_app_desc_t direkt hinter dem ersten Segmentkopf),
 deshalb braucht es keine eigene Versionsdatei.

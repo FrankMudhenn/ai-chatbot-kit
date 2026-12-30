@@ -1,0 +1,5 @@
+# Waveshare ESP32-S3-Touch-LCD-1.54. Zusätzlich zu sdkconfig.defaults, siehe README.
+CONFIG_BOARD_WAVESHARE_154=y
+
+# Nur ein USB-Port nach außen: Konsole über die eingebaute USB-Schnittstelle
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
