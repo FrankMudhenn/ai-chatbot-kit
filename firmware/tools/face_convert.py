@@ -8,7 +8,7 @@ kein Pillow braucht. Nach Änderungen an den Grafiken neu ausführen:
 """
 from pathlib import Path
 
-from PIL import Image, ImageChops
+from PIL import Image
 
 HERE = Path(__file__).resolve().parent.parent
 SRC = HERE / "assets" / "face"
@@ -16,9 +16,9 @@ OUT_BIN = HERE / "main" / "face_data.bin"
 OUT_H = HERE / "main" / "face_layout.h"
 SIZE = 240
 EYES = ["open", "half", "closed"]
-MOUTHS = ["closed", "half", "wide", "o", "mbp", "e"]
-# Drehstellungen für den Ruhezustand (assets/face/idle, vollständige Bilder)
-TURNS = ["left_15", "left_30", "left_45", "right_15", "right_30", "right_45"]
+MOUTHS = ["closed", "half", "wide", "o", "mbp", "e", "sleep_mid", "sleep_inhale"]
+# Aufsteigende "Z" im Schlaf (assets/face/sleep), jedes mit eigenem kleinem Ausschnitt
+ZS = ["small", "mid", "high"]
 
 
 def load(name: str) -> Image.Image:
@@ -69,27 +69,18 @@ def main() -> None:
     for m in MOUTHS:
         data += frame(f"mouth_{m}", mouth_box)
 
-    # Drehbilder auf Schwarz; gespeichert wird nur der Bereich, der sich bei irgendeinem
-    # Drehbild von der Mittelstellung (Grundbild mit offenen Augen, geschlossenem Mund) unterscheidet
-    center = base.copy()
-    center.alpha_composite(load("eyes_open"))
-    center.alpha_composite(load("mouth_closed"))
-    turns = []
-    for t in TURNS:
-        im = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 255))
-        im.alpha_composite(check(Image.open(SRC / "idle" / f"turn_{t}.png").convert("RGBA"), t))
-        turns.append(im.convert("RGB"))
-    boxes = [ImageChops.difference(im, center.convert("RGB")).convert("L").point(lambda v: 255 if v > 4 else 0).getbbox()
-             for im in turns]
-    tx0, ty0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
-    tx1, ty1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
-    turn_box = (tx0, ty0, tx1 - tx0, ty1 - ty0)
-    turn_off = len(data)
-    for im in turns:
-        data += rgb565_be(im.crop((tx0, ty0, tx1, ty1)))
+    # "Z": je ein eigener Ausschnitt, auf das Grundbild gesetzt (liegt neben dem Gesicht)
+    z_boxes = []
+    for z in ZS:
+        layer = check(Image.open(SRC / "sleep" / f"z_{z}.png").convert("RGBA"), z)
+        x0, y0, x1, y1 = layer.getchannel("A").getbbox()
+        box = (max(0, x0 - 1), max(0, y0 - 1), min(SIZE, x1 + 1), min(SIZE, y1 + 1))
+        im = base.copy()
+        im.alpha_composite(layer)
+        z_boxes.append((box[0], box[1], box[2] - box[0], box[3] - box[1], len(data)))
+        data += rgb565_be(im.crop(box))
     OUT_BIN.write_bytes(data)
 
-    tx, ty, tw, th = turn_box
     ex, ey, ew, eh = eye_box
     mx, my, mw, mh = mouth_box
     OUT_H.write_text(f"""#pragma once
@@ -108,17 +99,15 @@ def main() -> None:
 #define FACE_MOUTH_W     {mw}
 #define FACE_MOUTH_H     {mh}
 #define FACE_MOUTH_OFFSET {mouth_off}    // Bytes; Reihenfolge: {", ".join(MOUTHS)}
-#define FACE_TURN_X      {tx}
-#define FACE_TURN_Y      {ty}
-#define FACE_TURN_W      {tw}
-#define FACE_TURN_H      {th}
-#define FACE_TURN_OFFSET {turn_off}     // Bytes; Reihenfolge: {", ".join(TURNS)}
+
+// Aufsteigende "Z" im Schlaf: x, y, w, h, Offset in Bytes; Reihenfolge: {", ".join(ZS)}
+#define FACE_Z_COUNT     {len(ZS)}
+#define FACE_Z_RECTS     {{ {", ".join("{%d, %d, %d, %d, %d}" % b for b in z_boxes)} }}
 
 typedef enum {{ {", ".join(f"FACE_EYES_{e.upper()}" for e in EYES)} }} face_eyes_t;
 typedef enum {{ {", ".join(f"FACE_MOUTH_{m.upper()}" for m in MOUTHS)} }} face_mouth_t;
-typedef enum {{ {", ".join(f"FACE_TURN_{t.upper()}" for t in TURNS)} }} face_turn_t;
 """)
-    print(f"{OUT_BIN.name}: {len(data)} Bytes, Augen {eye_box}, Mund {mouth_box}, Drehung {turn_box}")
+    print(f"{OUT_BIN.name}: {len(data)} Bytes, Augen {eye_box}, Mund {mouth_box}, Z {z_boxes}")
 
 
 if __name__ == "__main__":

@@ -12,10 +12,10 @@ Alle Ebenen sind 240 x 240 Pixel, RGBA, deckungsgleich bei (0, 0):
 - `mouth_closed.png`, `mouth_half.png`, `mouth_wide.png` (folgen dem Pegel), dazu
   `mouth_o.png`, `mouth_e.png`, `mouth_mbp.png` als Abwechslung
 
-Ruhezustand (`idle/`): vollständige Bilder mit gedrehtem Kopf, `turn_left_15/30/45.png` und
-`turn_right_15/30/45.png` (Richtung bezogen auf den Bildschirm). Die Mittelstellung ist das
-Grundbild mit offenen Augen und geschlossenem Mund. Ablauf je Blick: 15, 30, 45 (850 ms), 30, 15,
-Mitte, sonst je 130 ms.
+Schlaf (aus dem Schlaf-Paket des Grafikers): `mouth_sleep_mid.png` und `mouth_sleep_inhale.png`
+sind zusätzliche Mundstellungen zum Atmen, `sleep/z_small/mid/high.png` die aufsteigenden „Z“.
+Einschlafen: offen 400 ms, halb 600 ms, zu 1000 ms. Atmen: Ruhe 1000, halb 600, einatmen 1000,
+halb 600 ms. „Z“: 450, 450, 550 ms, dann 3 bis 8 s Pause. Im Schlaf leuchtet das Display mit 60 %.
 
 Nach Änderungen `python3 tools/face_convert.py` im Ordner `firmware` ausführen (braucht
 Pillow). Das erzeugt `main/face_data.bin` und `main/face_layout.h`.

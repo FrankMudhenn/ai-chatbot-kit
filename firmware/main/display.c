@@ -3,6 +3,7 @@
 #include <string.h>
 #include "board.h"
 #include "font5x7.h"
+#include "driver/ledc.h"
 #include "driver/spi_master.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
@@ -23,6 +24,12 @@ static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_lock;      // ein Zeichenvorgang zur Zeit
 static SemaphoreHandle_t s_done;      // SPI-Übertragung fertig
 static uint16_t *s_buf;               // DMA-fähiger Puffer
+
+// Hintergrundlicht per PWM (LEDC), damit es sich dimmen lässt
+#define BL_MODE    LEDC_LOW_SPEED_MODE
+#define BL_CHANNEL LEDC_CHANNEL_0
+#define BL_RES     LEDC_TIMER_10_BIT
+#define BL_MAX     ((1 << 10) - 1)
 
 static bool on_trans_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *edata, void *ctx)
 {
@@ -97,7 +104,26 @@ esp_err_t display_init(void)
 
     display_fill_rect(0, 0, BOARD_LCD_W, BOARD_LCD_H, COLOR_BLACK);
     ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(s_panel, true), TAG, "Display an");
-    gpio_set_level(BOARD_LCD_BL, BOARD_LCD_BL_ON);
+
+    // Hintergrundlicht an, ab jetzt über LEDC (übernimmt den Pin vom GPIO)
+    ledc_timer_config_t timer = {
+        .speed_mode = BL_MODE,
+        .duty_resolution = BL_RES,
+        .timer_num = LEDC_TIMER_0,
+        .freq_hz = 20000,             // oberhalb des Hörbaren, kein Fiepen
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ESP_RETURN_ON_ERROR(ledc_timer_config(&timer), TAG, "LEDC-Timer");
+    ledc_channel_config_t ch = {
+        .gpio_num = BOARD_LCD_BL,
+        .speed_mode = BL_MODE,
+        .channel = BL_CHANNEL,
+        .timer_sel = LEDC_TIMER_0,
+        .duty = BL_MAX,
+        .flags.output_invert = BOARD_LCD_BL_ON ? 0 : 1,
+    };
+    ESP_RETURN_ON_ERROR(ledc_channel_config(&ch), TAG, "LEDC-Kanal");
+    ESP_RETURN_ON_ERROR(ledc_fade_func_install(0), TAG, "LEDC-Fade");
 
     ESP_LOGI(TAG, "ST7789 bereit, %dx%d", BOARD_LCD_W, BOARD_LCD_H);
     return ESP_OK;
@@ -169,4 +195,20 @@ void display_image(int x, int y, int w, int h, const void *src, int stride)
         blit(x, y + row, w, n);
     }
     xSemaphoreGive(s_lock);
+}
+
+void display_set_brightness(int percent, int fade_ms)
+{
+    if (percent < 0) {
+        percent = 0;
+    } else if (percent > 100) {
+        percent = 100;
+    }
+    uint32_t duty = (uint32_t)BL_MAX * percent / 100;
+    ledc_fade_stop(BL_MODE, BL_CHANNEL);   // laufenden Übergang abbrechen statt darauf zu warten
+    if (fade_ms > 0) {
+        ledc_set_fade_time_and_start(BL_MODE, BL_CHANNEL, duty, fade_ms, LEDC_FADE_NO_WAIT);
+    } else {
+        ledc_set_duty_and_update(BL_MODE, BL_CHANNEL, duty, 0);
+    }
 }
