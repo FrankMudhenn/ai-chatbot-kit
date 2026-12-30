@@ -1,28 +1,50 @@
-# Sprachassistent für das LAFVIN AI Chatbot Kit
+# Sprachassistent für ESP32-S3 (LAFVIN AI Chatbot Kit und Waveshare 1.54)
 
-Eigene Firmware und eigener Server für das LAFVIN AI Chatbot Kit (ESP32-S3 N16R8 mit
-ES8311, ES7210 und ST7789-Display). Die Firmware läuft auch auf dem Waveshare
-ESP32-S3-Touch-LCD-1.54, dort mit einem sprechenden Gesicht auf dem Display. Kein Hersteller-Clouddienst: Das Gerät spricht nur mit
-einem Server im eigenen Netz. Der Assistent versteht und spricht Deutsch.
+Eigene Firmware und eigener Server für zwei ESP32-S3-Geräte mit ES8311, ES7210 und
+ST7789-Display:
+
+- **LAFVIN AI Chatbot Kit** (ESP32-S3 N16R8, Display 320x240): zeigt Zustand, Frage und Antwort als Text
+- **Waveshare ESP32-S3-Touch-LCD-1.54** (Display 240x240, im Gehäuse): zeigt ein sprechendes Gesicht
+
+Kein Hersteller-Clouddienst: Die Geräte sprechen nur mit einem Server im eigenen Netz.
+Der Assistent versteht und spricht Deutsch.
 
 ```
 ESP32-S3  <-- WebSocket im LAN -->  Server  -->  Claude-API (Antworten, optional Websuche)
-"Computer", Ton, Display            Parakeet (Spracherkennung, lokal)
+Wort, Ton, Display                  Parakeet (Spracherkennung, lokal)
                                     Gemini TTS (Sprachausgabe), Rückfall Piper lokal
                                     Home Assistant (Licht, Musik, Wetter), optional
 ```
 
 ## Was er kann
 
-- Aktivierungswort „Computer“ (ESP-SR, läuft auf dem Gerät), alternativ Taste UP oder DOWN halten
-- Unterbrechen mit „Computer“, während er spricht (Echounterdrückung mit Lautsprecher-Referenz)
+- Aktivierungswort (ESP-SR, läuft auf dem Gerät), alternativ eine Taste halten
+- Unterbrechen mit dem Aktivierungswort, während er spricht (Echounterdrückung mit Lautsprecher-Referenz)
 - Antworten über Claude mit Gedächtnis (Notizen bleiben über Gespräche hinweg erhalten)
 - Uhrzeit, Wetter und Websuche
 - Licht und Musik über Home Assistant und Music Assistant, nur Geräte aus einer Erlaubnisliste
-- Anzeige: Zustand, Frage und Antwort im Sprechtempo, WLAN, Server, Lautstärke
+- Anzeige je nach Gerät: Text oder sprechendes Gesicht (siehe unten)
 - Lautstärke per Tastendruck, wird gespeichert
 - Einrichtung ohne Flashen über ein eigenes WLAN mit Webseite
 - Updates über WLAN vom eigenen Server, mit Rückfall auf die alte Firmware
+
+## Die beiden Geräte
+
+| | LAFVIN AI Chatbot Kit | Waveshare ESP32-S3-Touch-LCD-1.54 |
+|---|---|---|
+| Display | 2,0" 320x240 | 1,54" 240x240 |
+| Anzeige | Zustand, Frage und Antwort im Sprechtempo, WLAN, Server, Lautstärke | Gesicht „Digitalmoderator“: Mund folgt der Antwort, Zustand als farbiger Rahmen, Statusleiste nur kurz nach Änderungen |
+| Aktivierungswort | „Computer“ | „Hey Buddy“ |
+| Sprechen per Taste | UP oder DOWN halten | mittlere Taste halten |
+| Lautstärke | UP / DOWN | Plus / Minus |
+| Einrichtung | UP und DOWN 3 s halten | Plus und Minus 3 s halten |
+| Ruhezustand | Anzeige „bereit“ | blinzelt, nach 20 s schläft er ein (Atmen, „Z“, Display gedimmt) |
+| Flashen und Log | UART-Port (CP210x), `/dev/ttyUSB0` | einziger USB-C-Port, `/dev/ttyACM0` |
+| Firmware-Image | `lafvin.bin` | `ws154.bin` |
+
+Das Aktivierungswort ist je Board einstellbar (`CONFIG_WAKE_WORD_MODEL`, `_TEXT`,
+`_THRESHOLD_PCT`). Das Modell liegt in einer eigenen Partition, die das Update über WLAN
+nicht erneuert: Ein anderes Wort braucht einmal Flashen über USB.
 
 ## Datenschutz
 
@@ -37,6 +59,8 @@ Ohne Gemini-Schlüssel liest Piper lokal vor. Die Websuche lässt sich mit `WEB_
 
 ## Hardware
 
+### LAFVIN AI Chatbot Kit
+
 Zusammenbau und Verkabelung des Kits beschreibt die
 [Doku von LAFVIN](https://lafvin-ai-chatbot.readthedocs.io/en/latest/Tutorial/0.quick_start.html).
 Pinbelegung und Stolperfallen stehen in `firmware/main/board_lafvin.h` und `CLAUDE.md`.
@@ -45,10 +69,16 @@ Wichtig:
 - zum Flashen den **UART-Port** (CP210x) nehmen, nicht den nativen USB-Port (dessen D+/D- sind die Tasten UP/DOWN)
 - Stromversorgung mit mindestens 2 A, bei voller Lautstärke bricht sonst die Spannung ein
 
-Zweites Board: [Waveshare ESP32-S3-Touch-LCD-1.54](https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.54)
-(im Gehäuse, Pins in `firmware/main/board_waveshare_154.h`). Geflasht wird über den einen
-USB-C-Port. Tasten: mittlere Taste halten = sprechen, Plus/Minus = Lautstärke, Plus und
-Minus 3 s = Einrichtung. Touch, Lagesensor, SD-Karte und Akku nutzt die Firmware nicht.
+### Waveshare ESP32-S3-Touch-LCD-1.54
+
+[Doku von Waveshare](https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.54). Pins und Messwerte
+stehen in `firmware/main/board_waveshare_154.h`. Das Board sitzt im Gehäuse und hat außen
+nur einen USB-C-Port; darüber laufen Flashen, Log und Strom.
+
+- Mikrofone an MIC1/MIC2 des ES7210, die Lautsprecher-Referenz für die Echounterdrückung an MIC3
+- Touch, Lagesensor, SD-Karte und Akku nutzt die Firmware nicht
+- Vor dem ersten Flashen die Werks-Firmware sichern, sie lässt sich sonst nicht wiederherstellen:
+  `esptool.py -p /dev/ttyACM0 read_flash 0 0x1000000 werk.bin`
 
 ## Server einrichten
 
@@ -86,7 +116,7 @@ Das Board steht in der Einstellung `Sprachassistent -> Board` (menuconfig);
 `firmware/secrets.env` (Vorlage `secrets.env.example`) ist optional. Ohne sie startet das
 Gerät in der Einrichtung: Es öffnet das WLAN `ASSISTENT-XXXX`, das Passwort steht auf dem
 Display, die Einstellungsseite ist `http://192.168.4.1`. Später startet die Einrichtung,
-wenn UP und DOWN 3 Sekunden zusammen gehalten werden.
+wenn beide Lautstärketasten 3 Sekunden zusammen gehalten werden.
 
 Updates danach über WLAN: `./build_board.sh <board>`, dann `./deploy_ota.sh <ssh-ziel> <board>`.
 Der Server hält je Board ein Image (`server/firmware/<board>.bin`); jedes Gerät holt beim
