@@ -95,6 +95,8 @@ cp .env.example .env            # DEVICE_TOKEN, ANTHROPIC_API_KEY, GEMINI_API_KE
 Als Dienst: `sprachassistent.service` (eigener Benutzer, Neustart nach Absturz).
 Home Assistant: `HA_URL` und `HA_TOKEN` in `.env`, erlaubte Geräte in `ha_allow.json`
 (Vorlage `ha_allow.example.json`, entity_ids aus Home Assistant abfragen).
+Namen für die Geräte (etwa den Raum) in `devices.json` nach MAC-Adresse (Vorlage
+`devices.example.json`); ohne Eintrag heißt ein Gerät `<board>-<letzte 4 Stellen der MAC>`.
 Den Server nur im LAN erreichbar machen.
 
 ## Firmware bauen

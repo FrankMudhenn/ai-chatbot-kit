@@ -81,7 +81,9 @@ Waveshare-Doku und Schaltplan, abgeglichen mit der Xiaozhi-Board-Konfiguration (
   6 Starts am 2026-12-30). Die Firmware versucht es deshalb bis zu fünfmal und startet sonst neu.
 - Touch CST816D (Chip-ID 0xB6) an I2C 0x15, INT GPIO 48, RST GPIO 47. Zweimal Tippen wirkt wie
   das Aktivierungswort (vom Nutzer gewünscht am 2026-12-30), Erkennung per Software.
-- Gerätename ws154-s3, Firmware-Image auf dem Server firmware/ws154.bin.
+- Firmware-Image auf dem Server firmware/ws154.bin. Gerätenamen (seit 2026-12-30): Das Gerät meldet
+  Kennung `<board>-<mac4>` und MAC, der Server vergibt Namen aus `server/devices.json` (nicht im Repo).
+  Das erste Waveshare heißt „Bad“ (soll ins Badezimmer, dort kommt ein Louder-ESP32 an den Lautsprecher).
 - Aktivierungswort „Hey Buddy“ (wn10_en_heybuddy, Schwelle des Modells), vom Nutzer am 2026-12-30
   zum Ausprobieren gewählt, weil „Computer“ hier schlecht reagierte. Das LAFVIN-Kit behält
   „Computer“ (Wunsch des Nutzers). Einstellbar je Board: CONFIG_WAKE_WORD_MODEL/_TEXT/_THRESHOLD_PCT.
