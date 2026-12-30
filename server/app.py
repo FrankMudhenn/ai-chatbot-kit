@@ -345,8 +345,8 @@ async def handle(ws: ServerConnection) -> None:
                 name = device_name(data.get("mac"))
                 if name:
                     session.device = name
-                log.info("Gerät meldet sich: %s (Kennung %s, Board %s)", session.device,
-                         str(data.get("device"))[:64], data.get("board", "?"))
+                log.info("Gerät meldet sich: %s (Kennung %s, Board %s, MAC %s)", session.device,
+                         str(data.get("device"))[:64], data.get("board", "?"), str(data.get("mac", "?"))[:17])
                 board = data.get("board", LEGACY_BOARD)
                 image = FIRMWARE.get(board) if isinstance(board, str) else None
                 fw, available = data.get("fw"), image.version() if image else None
