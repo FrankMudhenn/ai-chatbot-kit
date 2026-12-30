@@ -13,6 +13,7 @@
 #include "freertos/task.h"
 #include "config.h"
 #include "esp_app_desc.h"
+#include "esp_mac.h"
 
 static const char *TAG = "net";
 
@@ -101,10 +102,16 @@ static void on_ws_event(void *arg, esp_event_base_t base, int32_t id, void *data
         s_connected = true;
         ESP_LOGI(TAG, "Mit Server verbunden");
         {
-            char hello[192];
+            // Kennung aus der MAC-Adresse, damit gleiche Boards unterscheidbar sind;
+            // den Namen (etwa den Raum) vergibt der Server über server/devices.json
+            uint8_t mac[6] = {0};
+            esp_read_mac(mac, ESP_MAC_WIFI_STA);
+            char hello[256];
             snprintf(hello, sizeof(hello),
-                     "{\"type\":\"hello\",\"device\":\"" BOARD_DEVICE_NAME "\",\"board\":\"" BOARD_NAME "\",\"fw\":\"%s\","
+                     "{\"type\":\"hello\",\"device\":\"" BOARD_NAME "-%02x%02x\",\"board\":\"" BOARD_NAME "\","
+                     "\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"fw\":\"%s\","
                      "\"audio\":{\"format\":\"pcm_s16le\",\"rate\":16000,\"channels\":1}}",
+                     mac[4], mac[5], mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
                      esp_app_get_description()->version);
             net_send_json(hello);
         }

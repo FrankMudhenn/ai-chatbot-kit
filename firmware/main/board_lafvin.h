@@ -6,7 +6,6 @@
 #include "driver/gpio.h"
 
 #define BOARD_NAME           "lafvin"      // wählt auf dem Server das Firmware-Image
-#define BOARD_DEVICE_NAME    "lafvin-s3"   // Name beim Anmelden (Gesprächsverlauf je Gerät)
 
 // --- Display ST7789, SPI ---
 #define BOARD_LCD_SCK        GPIO_NUM_41

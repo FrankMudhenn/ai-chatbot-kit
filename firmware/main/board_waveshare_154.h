@@ -7,7 +7,6 @@
 #include "driver/gpio.h"
 
 #define BOARD_NAME           "ws154"
-#define BOARD_DEVICE_NAME    "ws154-s3"
 
 // --- Display ST7789, SPI, 240 x 240 ---
 #define BOARD_LCD_SCK        GPIO_NUM_38

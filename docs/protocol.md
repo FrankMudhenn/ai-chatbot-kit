@@ -14,7 +14,7 @@ Binäre Nachrichten: PCM, 16 Bit signed little-endian, mono, 16 kHz. In beide Ri
 | Richtung | Nachricht | Bedeutung |
 |---|---|---|
 | Server → Gerät | `{"type":"hello","server":"...","version":2}` | nach dem Verbindungsaufbau |
-| Gerät → Server | `{"type":"hello","device":"...","fw":"<version>","audio":{"format":"pcm_s16le","rate":16000,"channels":1}}` | nach dem Verbindungsaufbau, `fw` ist die Firmware-Version |
+| Gerät → Server | `{"type":"hello","device":"<board>-<mac4>","board":"<board>","mac":"aa:bb:cc:dd:ee:ff","fw":"<version>","audio":{"format":"pcm_s16le","rate":16000,"channels":1}}` | nach dem Verbindungsaufbau, `fw` ist die Firmware-Version. Den Namen des Geräts (Gesprächsverlauf, Log) nimmt der Server aus `server/devices.json` nach `mac`, sonst gilt `device` |
 | Server → Gerät | `{"type":"ota","version":"..."}` | der Server hat eine andere Firmware; das Gerät lädt sie im Ruhezustand über `GET /firmware.bin` (gleicher Host und Port, gleiches Bearer-Token) und startet neu |
 | Gerät → Server | `{"type":"ping","t":<ms>}` | Messung der Umlaufzeit |
 | Server → Gerät | `{"type":"pong","t":<ms>}` | gleicher Wert `t` zurück |

@@ -48,6 +48,23 @@ PHRASE_NOT_UNDERSTOOD = "Ich habe nichts verstanden. Versuch es noch einmal."
 PHRASE_ERROR = "Da hakt gerade etwas auf meiner Seite. Versuch es gleich noch einmal."
 
 
+
+DEVICES_FILE = BASE / "devices.json"   # Namen der Geräte nach MAC-Adresse, nicht im Repo
+
+
+def device_name(mac: object) -> str | None:
+    """Namen aus devices.json, z. B. {"aa:bb:cc:dd:ee:ff": {"name": "Bad"}}.
+    Bei jeder Anmeldung neu gelesen, damit Änderungen ohne Neustart wirken."""
+    if not isinstance(mac, str) or not DEVICES_FILE.exists():
+        return None
+    try:
+        entry = json.loads(DEVICES_FILE.read_text(encoding="utf-8")).get(mac.lower())
+    except (OSError, ValueError, AttributeError) as e:
+        log.warning("devices.json nicht lesbar: %s", e)
+        return None
+    name = entry.get("name") if isinstance(entry, dict) else None
+    return name[:64] if isinstance(name, str) and name.strip() else None
+
 class Engines:
     """Einmal geladene Modelle, von allen Verbindungen gemeinsam genutzt."""
 
@@ -323,9 +340,13 @@ async def handle(ws: ServerConnection) -> None:
                 continue
             kind = data.get("type")
             if kind == "hello":
-                log.info("Gerät meldet sich: %s (Board %s)", data.get("device"), data.get("board", "?"))
                 if isinstance(data.get("device"), str) and data["device"]:
                     session.device = data["device"][:64]
+                name = device_name(data.get("mac"))
+                if name:
+                    session.device = name
+                log.info("Gerät meldet sich: %s (Kennung %s, Board %s)", session.device,
+                         str(data.get("device"))[:64], data.get("board", "?"))
                 board = data.get("board", LEGACY_BOARD)
                 image = FIRMWARE.get(board) if isinstance(board, str) else None
                 fw, available = data.get("fw"), image.version() if image else None
