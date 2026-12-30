@@ -9,7 +9,7 @@ else()
 endif()
 
 idf_component_register(
-    SRCS "main.c" ${ui_src} "wake.c" "config.c" "setup.c" "ota.c" "display.c" "font5x7.c" "audio.c" "buttons.c" "wifi.c" "net.c"
+    SRCS "main.c" ${ui_src} "wake.c" "config.c" "setup.c" "ota.c" "display.c" "font5x7.c" "audio.c" "buttons.c" "touch.c" "wifi.c" "net.c"
     INCLUDE_DIRS "."
     EMBED_FILES ${ui_embed}
     REQUIRES esp_lcd esp_driver_spi esp_driver_ledc esp_driver_i2c esp_driver_gpio esp_driver_i2s

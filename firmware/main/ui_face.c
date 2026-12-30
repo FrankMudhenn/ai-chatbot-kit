@@ -253,7 +253,8 @@ void ui_set_status(bool wifi, int rssi, bool server, int ping_ms, int volume)
     static int last_bars = -1, last_server = -1, last_vol = -1;
     static int last_vol_seen = -1;
     int bars = !wifi ? 0 : rssi > -55 ? 4 : rssi > -65 ? 3 : rssi > -75 ? 2 : 1;
-    bool changed = bars != last_bars || (int)server != last_server || volume != last_vol;
+    // Schwankende WLAN-Balken allein blenden die Leiste nicht ein, nur Verbindung und Lautstärke
+    bool changed = (bars == 0) != (last_bars == 0) || (int)server != last_server || volume != last_vol;
     bool first = last_vol < 0;
     last_bars = bars;
     last_server = server;

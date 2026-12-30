@@ -23,6 +23,7 @@
 #include "net.h"
 #include "nvs.h"
 #include "ui.h"
+#include "touch.h"
 #include "wake.h"
 #include "config.h"
 #include "setup.h"
@@ -317,9 +318,13 @@ void app_main(void)
     }
     ui_init();
 
-    if (audio_init(i2c_init()) != ESP_OK) {
+    i2c_master_bus_handle_t i2c_bus = i2c_init();
+    if (audio_init(i2c_bus) != ESP_OK) {
         ui_set_mode(UI_ERROR, "AUDIO");
         return;
+    }
+    if (BOARD_HAS_TOUCH && touch_init(i2c_bus) != ESP_OK) {
+        ESP_LOGW(TAG, "Touch nicht verfügbar");
     }
     if (wake_init() != ESP_OK) {
         ESP_LOGW(TAG, "Aktivierungswort nicht verfügbar, nur Tasten");
@@ -426,8 +431,10 @@ void app_main(void)
             }
         }
 
-        // Aktivierungswort: auch während er denkt oder spricht (Echounterdrückung), dann unterbricht es
-        if (wake_take_detected()) {
+        // Aktivierungswort oder zweimal Tippen: auch während er denkt oder spricht, dann
+        // unterbricht es. Danach endet die Aufnahme nach einer Pause, wie beim Wort.
+        bool tapped = touch_take_double_tap();
+        if (wake_take_detected() || tapped) {
             if (s_state != ST_RECORDING && net_is_connected()) {
                 err_until = 0;
                 ui_clear_text();

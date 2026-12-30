@@ -30,7 +30,11 @@
 #define BOARD_LCD_W BOARD_LCD_NATIVE_W
 #define BOARD_LCD_H BOARD_LCD_NATIVE_H
 
-// Touch CST816 (INT 48, RST 47) wird nicht benutzt.
+// --- Touch: CST816 am I2C-Bus der Codecs; zweimal Tippen weckt ihn und startet die Aufnahme
+#define BOARD_HAS_TOUCH      1
+#define BOARD_TOUCH_INT      GPIO_NUM_48   // low, solange berührt (Impulse)
+#define BOARD_TOUCH_RST      GPIO_NUM_47   // aktiv low
+#define BOARD_I2C_ADDR_TOUCH 0x15
 
 // --- I2C: Codecs, Touch, IMU ---
 #define BOARD_I2C_SDA        GPIO_NUM_42
