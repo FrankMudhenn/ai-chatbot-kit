@@ -8,9 +8,9 @@
 // "KEIN WLAN" erscheinen als Zeile unten, die Statusleiste nur kurz nach Änderungen.
 // Frage und Antwort werden nicht als Text gezeigt.
 //
-// Im Ruhezustand zeigt er Lebenszeichen: kurze Bildstörungen wie bei einem alten
-// Videoband (Streifen springen seitlich weg), ab und zu ein "hm" mit dem Mund und nach
-// längerer Ruhe Müdigkeit (Gähnen, schläfrige Augen).
+// Im Ruhezustand zeigt er Lebenszeichen: Er schaut gelegentlich nach links oder rechts
+// (Drehbilder aus assets/face/idle), macht ab und zu "hm" mit dem Mund und wird nach
+// längerer Ruhe müde (Gähnen, häufigeres Blinzeln).
 
 #include "ui.h"
 
@@ -31,9 +31,8 @@ extern const uint8_t face_data_start[] asm("_binary_face_data_bin_start");
 #define MOUTH_HOLD_MS 90          // eine Mundstellung mindestens so lange halten
 #define COLOR_DYELLOW 0xC600
 
-#define GLITCH_MIN_MS   8000      // Abstand zwischen zwei Störungen
-#define GLITCH_MAX_MS   25000
-#define GLITCH_BANDS    5         // höchstens so viele Streifen je Bild
+#define LOOK_MIN_MS     8000      // Abstand zwischen zwei Blicken zur Seite
+#define LOOK_MAX_MS     25000
 #define HM_MIN_MS       20000     // "hm" mit dem Mund
 #define HM_MAX_MS       60000
 #define TIRED_AFTER_MS  (4 * 60 * 1000)   // ab dieser Ruhezeit gähnt er gelegentlich
@@ -53,9 +52,11 @@ static int s_blink_step;          // 0 = kein Blinzeln im Gange
 
 // Lebenszeichen im Ruhezustand
 static int64_t s_ready_since;
-static int64_t s_next_glitch, s_next_hm, s_next_yawn;
-static int s_glitch_ticks;        // verbleibende Bilder der laufenden Störung
-static int s_band_y[GLITCH_BANDS], s_band_h[GLITCH_BANDS], s_nbands;
+static int64_t s_next_look, s_next_hm, s_next_yawn;
+static int s_look_step;           // 0 = schaut geradeaus, sonst Schritt der Kopfdrehung
+static bool s_look_right;
+static int64_t s_look_step_until;
+static bool s_turned;             // gerade ist ein Drehbild zu sehen
 static int s_hm_ticks, s_yawn_ticks;
 static void schedule_idle(int64_t now);
 
@@ -100,56 +101,38 @@ static void redraw_mouth(void)
     display_image(FACE_MOUTH_X, FACE_MOUTH_Y, FACE_MOUTH_W, FACE_MOUTH_H, p, FACE_MOUTH_W);
 }
 
-// ---------- Bildstörungen ----------
+// ---------- Kopfdrehung ----------
 
-// Streifen y..y+h des Grundbilds um dx verschoben zeichnen, die freie Seite schwarz
-static void draw_band_shifted(int y, int h, int dx)
+static void draw_turn(face_turn_t t)
 {
-    int w = FACE_SIZE - (dx < 0 ? -dx : dx);
-    int src_x = dx < 0 ? -dx : 0;
-    int dst_x = dx < 0 ? 0 : dx;
-    display_image(dst_x, y, w, h, face_data_start + ((size_t)y * FACE_SIZE + src_x) * 2, FACE_SIZE);
-    display_fill_rect(dx < 0 ? w : 0, y, FACE_SIZE - w, h, COLOR_BLACK);
+    const uint8_t *p = face_data_start + FACE_TURN_OFFSET + (size_t)t * FACE_TURN_W * FACE_TURN_H * 2;
+    display_image(FACE_TURN_X, FACE_TURN_Y, FACE_TURN_W, FACE_TURN_H, p, FACE_TURN_W);
+    s_turned = true;
 }
 
-static bool overlaps(int y, int h, int y0, int h0)
+// zurück zur Mittelstellung: Grundbild, Augen und Mund
+static void draw_center(void)
 {
-    return y < y0 + h0 && y0 < y + h;
+    restore(FACE_TURN_X, FACE_TURN_Y, FACE_TURN_W, FACE_TURN_H);
+    draw_eyes(s_eyes);
+    redraw_mouth();
+    s_turned = false;
 }
 
-// Streifen wiederherstellen, dabei Augen und Mund wieder darüber legen
-static void restore_bands(void)
-{
-    bool eyes = false, mouth = false;
-    for (int i = 0; i < s_nbands; i++) {
-        restore(0, s_band_y[i], FACE_SIZE, s_band_h[i]);
-        eyes |= overlaps(s_band_y[i], s_band_h[i], FACE_EYES_Y, FACE_EYES_H);
-        mouth |= overlaps(s_band_y[i], s_band_h[i], FACE_MOUTH_Y, FACE_MOUTH_H);
-    }
-    s_nbands = 0;
-    if (eyes) {
-        draw_eyes(s_eyes);
-    }
-    if (mouth) {
-        redraw_mouth();
-    }
-}
+// Ablauf wie in animation.json des Grafikpakets: 15, 30, 45 (lange), 30, 15, Mitte
+static const struct {
+    int stage;                    // 0..2 = 15/30/45 Grad, -1 = Mitte
+    int ms;
+} s_look_seq[] = {{0, 130}, {1, 130}, {2, 850}, {1, 130}, {0, 130}, {-1, 100}};
+#define LOOK_STEPS ((int)(sizeof(s_look_seq) / sizeof(s_look_seq[0])))
 
-static void glitch_frame(void)
+static void look_show(int step)
 {
-    restore_bands();
-    s_nbands = rnd(2, GLITCH_BANDS);
-    for (int i = 0; i < s_nbands; i++) {
-        s_band_h[i] = rnd(2, 14);
-        s_band_y[i] = rnd(BAR_H, FACE_SIZE - s_band_h[i] - 1);
-        int dx = rnd(4, 18) * (rnd(0, 1) ? 1 : -1);
-        if (rnd(0, 5) == 0) {
-            // heller Streifen wie ein Bandfehler
-            display_fill_rect(0, s_band_y[i], FACE_SIZE, s_band_h[i] < 3 ? s_band_h[i] : 2,
-                              rnd(0, 1) ? COLOR_WHITE : 0x07FF);
-        } else {
-            draw_band_shifted(s_band_y[i], s_band_h[i], dx);
-        }
+    int stage = s_look_seq[step].stage;
+    if (stage < 0) {
+        draw_center();
+    } else {
+        draw_turn((face_turn_t)((s_look_right ? FACE_TURN_RIGHT_15 : FACE_TURN_LEFT_15) + stage));
     }
 }
 
@@ -212,17 +195,17 @@ void ui_init(void)
 
 static void schedule_idle(int64_t now)
 {
-    s_next_glitch = now + rnd(GLITCH_MIN_MS, GLITCH_MAX_MS);
+    s_next_look = now + rnd(LOOK_MIN_MS, LOOK_MAX_MS);
     s_next_hm = now + rnd(HM_MIN_MS, HM_MAX_MS);
     s_next_yawn = now + TIRED_AFTER_MS + rnd(0, YAWN_MIN_MS);
 }
 
 static void stop_idle(void)
 {
-    if (s_nbands) {
-        restore_bands();
+    s_hm_ticks = s_yawn_ticks = s_look_step = 0;
+    if (s_turned) {
+        draw_center();
     }
-    s_glitch_ticks = s_hm_ticks = s_yawn_ticks = 0;
 }
 
 void ui_set_mode(ui_mode_t mode, const char *detail)
@@ -268,6 +251,11 @@ void ui_set_status(bool wifi, int rssi, bool server, int ping_ms, int volume)
     if (!(changed && !first) && !keep) {
         return;
     }
+    if (s_look_step || s_turned) {
+        s_look_step = 0;              // Blick zur Seite abbrechen, die Leiste liegt über der Mitte
+        draw_center();
+        s_next_look = now_ms() + rnd(LOOK_MIN_MS, LOOK_MAX_MS);
+    }
     display_fill_rect(0, 0, FACE_SIZE, BAR_H, COLOR_DGRAY);
     for (int i = 0; i < 4; i++) {
         int h = 5 + 4 * i;
@@ -306,18 +294,18 @@ static face_mouth_t mouth_for_level(int level)
 static bool idle_tick(int64_t now)
 {
     if (s_mode != UI_READY || s_bar_until) {
-        if (s_nbands) {
-            restore_bands();          // Statusleiste kam mitten in eine Störung
-            s_glitch_ticks = 0;
-        }
         return false;
     }
-    if (s_glitch_ticks > 0) {
-        if (--s_glitch_ticks == 0) {
-            restore_bands();
-            s_next_glitch = now + rnd(GLITCH_MIN_MS, GLITCH_MAX_MS);
-        } else {
-            glitch_frame();
+    if (s_look_step > 0) {
+        if (now >= s_look_step_until) {
+            if (s_look_step >= LOOK_STEPS) {
+                s_look_step = 0;
+                s_next_look = now + rnd(LOOK_MIN_MS, LOOK_MAX_MS);
+            } else {
+                look_show(s_look_step);
+                s_look_step_until = now + s_look_seq[s_look_step].ms;
+                s_look_step++;
+            }
         }
         return true;
     }
@@ -351,9 +339,11 @@ static bool idle_tick(int64_t now)
     if (s_blink_step) {
         return false;             // laufendes Blinzeln erst beenden
     }
-    if (now >= s_next_glitch) {
-        s_glitch_ticks = rnd(3, 7);
-        glitch_frame();
+    if (now >= s_next_look) {
+        s_look_right = rnd(0, 1);
+        look_show(0);
+        s_look_step_until = now + s_look_seq[0].ms;
+        s_look_step = 1;
         return true;
     }
     if (now >= s_next_yawn && now - s_ready_since >= TIRED_AFTER_MS) {
