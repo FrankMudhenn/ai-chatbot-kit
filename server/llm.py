@@ -45,12 +45,13 @@ class Responder(Protocol):
 class ClaudeResponder:
     """Ein Gespräch mit Claude. Eine Instanz je Gerät, überdauert Verbindungsabbrüche."""
 
-    def __init__(self, client: AsyncAnthropic, persona: str, memory: Memory, home=None) -> None:
+    def __init__(self, client: AsyncAnthropic, persona: str, memory: Memory, home=None, device: str = "") -> None:
         self._client = client
         self._persona = persona
         self._memory = memory
         self._home = home                              # ha.HomeAssistant oder None
-        self._tools = MEMORY_TOOLS + (home.tools() if home else []) + ([WEB_SEARCH_TOOL] if WEB_SEARCH else [])
+        self._player = home.default_for(device) if home else None   # Standard-Player dieses Geräts
+        self._tools = MEMORY_TOOLS + (home.tools(self._player) if home else []) + ([WEB_SEARCH_TOOL] if WEB_SEARCH else [])
         self._model = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-6")
         self._messages: list[dict] = []
         self._system: list[dict] = []
@@ -174,7 +175,7 @@ class ClaudeResponder:
                         log.warning("Werkzeug %s nach Websuche abgelehnt", block.name)
                         result, is_error = BLOCKED_AFTER_SEARCH, True
                     elif self._home and self._home.handles(block.name):
-                        result, is_error = await self._home.run_tool(block.name, block.input)
+                        result, is_error = await self._home.run_tool(block.name, block.input, self._player)
                     else:
                         result, is_error = self._memory.run_tool(block.name, block.input)
                     results.append({"type": "tool_result", "tool_use_id": block.id,

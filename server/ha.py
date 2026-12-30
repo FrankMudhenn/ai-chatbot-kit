@@ -63,11 +63,15 @@ class HomeAssistant:
 
     # ---------- Werkzeuge für Claude ----------
 
-    def tools(self) -> list[dict]:
+    def default_for(self, device: str) -> str:
+        """Standard-Player eines Geräts: der Player mit dem Namen des Geräts, sonst standard_player."""
+        return device if device in self.players else self.default_player
+
+    def tools(self, default: str | None = None) -> list[dict]:
         player_prop = {
             "type": "string",
             "enum": list(self.players),
-            "description": f"Wo die Musik läuft. Ohne Angabe: {self.default_player}.",
+            "description": f"Wo die Musik läuft. Ohne Angabe: {default or self.default_player}.",
         }
         tools = []
         if self.lights:
@@ -172,11 +176,14 @@ class HomeAssistant:
         return name in ("licht_schalten", "musik_abspielen", "musik_steuern", "musik_lautstaerke", "geraete_status",
                         "musik_warteschlange", "playlists_auflisten", "wetter")
 
-    async def run_tool(self, name: str, args: object) -> tuple[str, bool]:
+    async def run_tool(self, name: str, args: object, default: str | None = None) -> tuple[str, bool]:
         """Führt ein Werkzeug aus. Liefert (Ergebnistext, is_error). Prüft die Eingabe selbst,
-        weil eager_input_streaming die Prüfung durch die API abschaltet."""
+        weil eager_input_streaming die Prüfung durch die API abschaltet. default ist der
+        Standard-Player des fragenden Geräts."""
         if not isinstance(args, dict):
             return "Ungültige Eingabe.", True
+        if default and not args.get("player"):
+            args = {**args, "player": default}
         try:
             if name == "licht_schalten":
                 return await self._light(args)

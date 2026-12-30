@@ -84,6 +84,8 @@ Waveshare-Doku und Schaltplan, abgeglichen mit der Xiaozhi-Board-Konfiguration (
 - Firmware-Image auf dem Server firmware/ws154.bin. Gerätenamen (seit 2026-12-30): Das Gerät meldet
   Kennung `<board>-<mac4>` und MAC, der Server vergibt Namen aus `server/devices.json` (nicht im Repo).
   Das erste Waveshare heißt „Bad“ (soll ins Badezimmer, dort kommt ein Louder-ESP32 an den Lautsprecher).
+  Standard-Player je Gerät (vom Nutzer gewünscht am 2026-12-30): der Player gleichen Namens aus
+  ha_allow.json, sonst standard_player.
 - Aktivierungswort „Hey Buddy“ (wn10_en_heybuddy, Schwelle des Modells), vom Nutzer am 2026-12-30
   zum Ausprobieren gewählt, weil „Computer“ hier schlecht reagierte. Das LAFVIN-Kit behält
   „Computer“ (Wunsch des Nutzers). Einstellbar je Board: CONFIG_WAKE_WORD_MODEL/_TEXT/_THRESHOLD_PCT.

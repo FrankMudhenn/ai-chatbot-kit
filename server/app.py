@@ -143,7 +143,8 @@ class Session:
     def responder(self) -> ClaudeResponder:
         r = self.e.responders.get(self.device)
         if r is None:
-            r = self.e.responders[self.device] = ClaudeResponder(self.e.claude, self.e.persona, self.e.memory, self.e.home)
+            r = self.e.responders[self.device] = ClaudeResponder(self.e.claude, self.e.persona, self.e.memory, self.e.home,
+                                                                     self.device)
         return r
 
     def duck(self) -> None:
