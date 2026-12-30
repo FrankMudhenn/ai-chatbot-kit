@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "display.h"
+#include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "face_layout.h"
@@ -250,6 +251,7 @@ void ui_set_mode(ui_mode_t mode, const char *detail)
 void ui_set_status(bool wifi, int rssi, bool server, int ping_ms, int volume)
 {
     static int last_bars = -1, last_server = -1, last_vol = -1;
+    static int last_vol_seen = -1;
     int bars = !wifi ? 0 : rssi > -55 ? 4 : rssi > -65 ? 3 : rssi > -75 ? 2 : 1;
     bool changed = bars != last_bars || (int)server != last_server || volume != last_vol;
     bool first = last_vol < 0;
@@ -261,10 +263,13 @@ void ui_set_status(bool wifi, int rssi, bool server, int ping_ms, int volume)
     if (!(changed && !first) && !keep) {
         return;
     }
-    // Eine Änderung (z. B. Lautstärke per Taste) weckt ihn und zählt als Aktivität
-    stop_idle();
-    s_ready_since = now_ms();
-    schedule_idle(s_ready_since);
+    // Lautstärke per Taste weckt ihn und zählt als Aktivität, schwankendes WLAN nicht
+    if (volume != last_vol_seen) {
+        stop_idle();
+        s_ready_since = now_ms();
+        schedule_idle(s_ready_since);
+    }
+    last_vol_seen = volume;
     display_fill_rect(0, 0, FACE_SIZE, BAR_H, COLOR_DGRAY);
     for (int i = 0; i < 4; i++) {
         int h = 5 + 4 * i;
@@ -328,6 +333,7 @@ static bool idle_tick(int64_t now)
             if (s_sleep_step < N(s_fall_seq)) {
                 draw_eyes(s_fall_seq[s_sleep_step].eyes);
                 if (s_sleep_step == 1) {
+                    ESP_LOGI("ui", "schläft ein, Licht %d %%", SLEEP_BRIGHT);
                     display_set_brightness(SLEEP_BRIGHT, 1600);
                 }
                 s_sleep_until = now + s_fall_seq[s_sleep_step].ms;
@@ -406,7 +412,7 @@ void ui_tick(void)
     }
 
     // Blinzeln: halb, zu, zu, halb, offen (je ein Takt von etwa 50 ms)
-    if (s_mode != UI_THINKING && !busy) {
+    if (s_mode != UI_THINKING && !busy && s_sleep == AWAKE) {
         if (s_blink_step == 0 && now >= s_next_blink) {
             s_blink_step = 1;
         }
