@@ -37,7 +37,7 @@ extern const uint8_t face_data_start[] asm("_binary_face_data_bin_start");
 #define HM_MAX_MS       15000
 #define SLEEP_AFTER_MS  20000     // so lange ohne Gespräch, dann schläft er ein
 #define YAWN_CHANCE     40        // Prozent: vor dem Einschlafen gähnen
-#define SLEEP_BRIGHT    60        // Hintergrundlicht im Schlaf in Prozent
+#define SLEEP_BRIGHT    15        // Hintergrundlicht im Schlaf in Prozent
 #define Z_PAUSE_MIN_MS  3000      // Pause zwischen zwei aufsteigenden "Z"
 #define Z_PAUSE_MAX_MS  8000
 
