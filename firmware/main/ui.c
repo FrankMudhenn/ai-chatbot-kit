@@ -180,7 +180,7 @@ void ui_set_mode(ui_mode_t mode, const char *detail)
         fold_ascii(detail, line, sizeof(line));
         line[(SCREEN_W - LABEL_X) / 12] = '\0';
     } else if (mode == UI_READY) {
-        strcpy(line, "SAG COMPUTER");
+        strlcpy(line, "SAG " CONFIG_WAKE_WORD_TEXT, sizeof(line));
     }
     display_fill_rect(LABEL_X, 80, SCREEN_W - LABEL_X, 14, COLOR_BLACK);
     display_text(LABEL_X, 80, line, COLOR_GRAY, COLOR_BLACK, 2);

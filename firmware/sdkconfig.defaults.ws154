@@ -3,3 +3,10 @@ CONFIG_BOARD_WAVESHARE_154=y
 
 # Nur ein USB-Port nach außen: Konsole über die eingebaute USB-Schnittstelle
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Aktivierungswort "Hey Buddy" (WakeNet10, mit echten Sprechern trainiert), Schwelle des Modells
+# CONFIG_SR_WN_WN9_COMPUTER_TTS is not set
+CONFIG_SR_WN_WN10_EN_HEYBUDDY=y
+CONFIG_WAKE_WORD_MODEL="heybuddy"
+CONFIG_WAKE_WORD_TEXT="HEY BUDDY"
+CONFIG_WAKE_THRESHOLD_PCT=0

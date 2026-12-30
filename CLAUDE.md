@@ -74,6 +74,10 @@ Waveshare-Doku und Schaltplan, abgeglichen mit der Xiaozhi-Board-Konfiguration (
   OpenAI-generiert, vom Nutzer zur Veröffentlichung freigegeben, Herkunft in README genannt).
   Mund folgt dem Pegel der Antwort, Zustände als farbiger Rahmen, kein Gesprächstext.
 - Gerätename ws154-s3, Firmware-Image auf dem Server firmware/ws154.bin.
+- Aktivierungswort „Hey Buddy“ (wn10_en_heybuddy, Schwelle des Modells), vom Nutzer am 2026-12-30
+  zum Ausprobieren gewählt, weil „Computer“ hier schlecht reagierte. Das LAFVIN-Kit behält
+  „Computer“ (Wunsch des Nutzers). Einstellbar je Board: CONFIG_WAKE_WORD_MODEL/_TEXT/_THRESHOLD_PCT.
+  Das Modell liegt in der Partition „model“, die das Update über WLAN nicht erneuert: Wortwechsel nur per USB.
 
 ## Architektur [Vorschlag]
 ```
