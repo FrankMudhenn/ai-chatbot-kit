@@ -33,7 +33,8 @@ CONTROL = {
     "vorheriger": "media_previous_track",
 }
 VOLUME_STEP = 0.1
-DUCK_FACTOR = float(os.environ.get("DUCK_FACTOR", "0.2"))   # Musik beim Zuhören auf diesen Anteil
+# Musik beim Zuhören auf diesen Anteil absenken; 1 (Standard) = aus
+DUCK_FACTOR = float(os.environ.get("DUCK_FACTOR", "1.0"))
 
 
 class HomeAssistant:
@@ -205,6 +206,8 @@ class HomeAssistant:
 
     async def duck(self) -> None:
         """Laufende Musik leiser stellen, damit das Gerät die Frage und ihr Ende erkennt."""
+        if DUCK_FACTOR >= 1.0:
+            return
         for eid in self.players.values():
             if eid in self._ducked:
                 continue

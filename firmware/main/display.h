@@ -20,3 +20,9 @@ int display_height(void);
 // wenn die Daten zum Display übertragen sind.
 void display_fill_rect(int x, int y, int w, int h, uint16_t color);
 void display_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale);
+// Zeichnet einen Bildausschnitt. src: RGB565 mit dem höherwertigen Byte zuerst (wie es das
+// Display erwartet), stride: Pixel je Zeile in src. Darf im Flash liegen, auch unausgerichtet.
+void display_image(int x, int y, int w, int h, const void *src, int stride);
+
+// Hintergrundlicht 0..100 %, mit fade_ms > 0 als sanfter Übergang (kehrt sofort zurück)
+void display_set_brightness(int percent, int fade_ms);

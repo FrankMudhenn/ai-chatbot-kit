@@ -1,0 +1,38 @@
+menu "Sprachassistent"
+
+    choice BOARD
+        prompt "Board"
+        default BOARD_LAFVIN
+
+        config BOARD_LAFVIN
+            bool "LAFVIN AI Chatbot Kit (ESP32-S3 N16R8)"
+
+        config BOARD_WAVESHARE_154
+            bool "Waveshare ESP32-S3-Touch-LCD-1.54"
+    endchoice
+
+    config WAKE_WORD_MODEL
+        string "Aktivierungswort: Teil des Modellnamens"
+        default "computer"
+        help
+            Wählt das WakeNet-Modell in der Partition "model", z. B. "computer" für
+            wn9_computer_tts oder "heybuddy" für wn10_en_heybuddy. Das Modell muss
+            zusätzlich unter ESP Speech Recognition -> Wake word aktiviert sein.
+
+    config WAKE_WORD_TEXT
+        string "Aktivierungswort: Anzeige"
+        default "COMPUTER"
+
+    config WAKE_THRESHOLD_PCT
+        int "Aktivierungswort: Schwelle in Prozent (0 = Standard des Modells)"
+        range 0 99
+        default 55
+
+    config AUDIO_CHANNEL_PROBE
+        bool "Beim Start die Kanäle des ES7210 messen"
+        default n
+        help
+            Spielt beim Start kurz einen Ton und schreibt den Pegel aller vier
+            Aufnahmekanäle ins Log, um Mikrofon und Referenz zu finden.
+
+endmenu

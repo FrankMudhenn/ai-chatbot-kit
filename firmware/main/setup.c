@@ -178,13 +178,14 @@ static void show(const char *ssid, const char *pass)
 {
     display_fill_rect(0, 0, display_width(), display_height(), COLOR_BLACK);
     display_text(10, 10, "EINRICHTUNG", COLOR_YELLOW, COLOR_BLACK, 3);
-    display_text(10, 50, "1. MIT DEM WLAN VERBINDEN:", COLOR_GRAY, COLOR_BLACK, 2);
+    bool narrow = display_width() < 320;
+    display_text(10, 50, narrow ? "1. WLAN:" : "1. MIT DEM WLAN VERBINDEN:", COLOR_GRAY, COLOR_BLACK, 2);
     display_text(10, 72, ssid, COLOR_WHITE, COLOR_BLACK, 2);
     display_text(10, 100, "PASSWORT:", COLOR_GRAY, COLOR_BLACK, 2);
     display_text(10, 122, pass, COLOR_WHITE, COLOR_BLACK, 3);
-    display_text(10, 162, "2. IM BROWSER OEFFNEN:", COLOR_GRAY, COLOR_BLACK, 2);
+    display_text(10, 162, narrow ? "2. IM BROWSER:" : "2. IM BROWSER OEFFNEN:", COLOR_GRAY, COLOR_BLACK, 2);
     display_text(10, 184, "192.168.4.1", COLOR_WHITE, COLOR_BLACK, 2);
-    display_text(10, 216, "RESET: ABBRECHEN", COLOR_DGRAY, COLOR_BLACK, 2);
+    display_text(10, 216, narrow ? "USB AB: ABBRECHEN" : "RESET: ABBRECHEN", COLOR_DGRAY, COLOR_BLACK, 2);
 }
 
 // ---------- Ablauf ----------

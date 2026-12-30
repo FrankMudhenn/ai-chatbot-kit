@@ -1,7 +1,18 @@
+# Anzeige: das Waveshare 1.54 (240 x 240) zeigt das sprechende Gesicht, das LAFVIN-Kit
+# die Anzeige mit Symbol und Text.
+if(CONFIG_BOARD_WAVESHARE_154)
+    set(ui_src "ui_face.c")
+    set(ui_embed "face_data.bin")
+else()
+    set(ui_src "ui.c")
+    set(ui_embed "")
+endif()
+
 idf_component_register(
-    SRCS "main.c" "ui.c" "wake.c" "config.c" "setup.c" "ota.c" "display.c" "font5x7.c" "audio.c" "buttons.c" "wifi.c" "net.c"
+    SRCS "main.c" ${ui_src} "wake.c" "config.c" "setup.c" "ota.c" "display.c" "font5x7.c" "audio.c" "buttons.c" "wifi.c" "net.c"
     INCLUDE_DIRS "."
-    REQUIRES esp_lcd esp_driver_spi esp_driver_i2c esp_driver_gpio esp_driver_i2s
+    EMBED_FILES ${ui_embed}
+    REQUIRES esp_lcd esp_driver_spi esp_driver_ledc esp_driver_i2c esp_driver_gpio esp_driver_i2s
              esp_psram spi_flash esp_wifi esp_netif esp_event nvs_flash json esp_timer esp_http_server esp_http_client esp_https_ota app_update
 )
 

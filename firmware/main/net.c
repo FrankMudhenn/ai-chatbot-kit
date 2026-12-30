@@ -1,4 +1,5 @@
 #include "net.h"
+#include "board.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -102,7 +103,7 @@ static void on_ws_event(void *arg, esp_event_base_t base, int32_t id, void *data
         {
             char hello[192];
             snprintf(hello, sizeof(hello),
-                     "{\"type\":\"hello\",\"device\":\"lafvin-s3\",\"fw\":\"%s\","
+                     "{\"type\":\"hello\",\"device\":\"" BOARD_DEVICE_NAME "\",\"board\":\"" BOARD_NAME "\",\"fw\":\"%s\","
                      "\"audio\":{\"format\":\"pcm_s16le\",\"rate\":16000,\"channels\":1}}",
                      esp_app_get_description()->version);
             net_send_json(hello);

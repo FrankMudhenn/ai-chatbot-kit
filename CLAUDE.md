@@ -60,6 +60,30 @@ I2C-Adressen (7 Bit): ES8311 = 0x18, ES7210 = 0x41
 - Messwerte aus Etappe 2: Sprache aus etwa 30 cm Abstand ergibt bei 30 dB Mikrofonverstärkung rund -31 dBFS RMS, Spitzen um 20 %. Mikrofon L und R liefern praktisch dasselbe Signal, ein Kanal genügt. Der Testton mit 25 % Aussteuerung ist bei Lautstärke 100 nur mäßig laut. Die Standardkurve von esp_codec_dev (1..100 entspricht -49,5..0 dB) lässt die untere Hälfte fast unhörbar, die Kurve in Etappe 6 anpassen.
 - An GPIO 48 hängt neben PA_EN auch die WS2812-RGB-LED der Hauptplatine (am Gerät geprüft). Jeder Pegelwechsel an PA_EN ist für die LED ein Datenbit, und Daten an die LED schalten den Verstärker kurz. Deshalb die LED beim Start einmal ausschalten, PA_EN danach möglichst eingeschaltet lassen und über den ES8311 stumm schalten.
 
+## Zweites Board: Waveshare ESP32-S3-Touch-LCD-1.54 (seit 2026-12-30)
+Im Gehäuse, nur ein USB-C-Port, darüber Flashen und Log (USB-Serial/JTAG). Werks-Firmware
+(Testprogramm von Waveshare und Xiaozhi 2.0.5) vor dem ersten Flashen vollständig gesichert,
+liegt lokal beim Nutzer (nicht im Repo). Pins in `firmware/main/board_waveshare_154.h`, aus
+Waveshare-Doku und Schaltplan, abgeglichen mit der Xiaozhi-Board-Konfiguration (MIT, nur Fakten).
+- ES8311 0x18, ES7210 0x40. Mikrofone an MIC1/MIC2, Lautsprecher über Teiler an MIC3.
+  TDM-Reihenfolge MIC1, MIC3, MIC2, MIC4 (am Gerät gemessen): Mikrofon Kanal 0, Referenz Kanal 1.
+  Referenz bei Ton -54 dBFS (LAFVIN -22), Wirkung auf die Echounterdrückung noch ungeprüft.
+- Tasten aktiv low: Mitte GPIO 5 (halten = sprechen), Plus GPIO 4, Minus GPIO 0 (BOOT).
+- Kein Akku (vom Nutzer entschieden): BAT_EN (GPIO 2) bleibt unberührt.
+- Anzeige: sprechendes Gesicht „Digitalmoderator“ (ui_face.c, Grafiken in firmware/assets/face,
+  OpenAI-generiert, vom Nutzer zur Veröffentlichung freigegeben, Herkunft in README genannt).
+  Mund folgt dem Pegel der Antwort, Zustände als farbiger Rahmen, kein Gesprächstext.
+  Ruhezustand (vom Nutzer gewählt am 2026-12-30): blinzeln und „hm“, nach 20 s ohne Gespräch
+  Einschlafen (Atmen, „Z“, Hintergrundlicht 60 %, quadratisch auf den Tastgrad abgebildet).
+  Verworfen: Bildstörungen (sahen nach echtem Fehler aus) und Kopfdrehen.
+  Offen: Nach einem Reset über USB antwortete der ES7210 zweimal nicht (Anzeige „AUDIO“),
+  erst Abziehen des Kabels half. Nach Updates über WLAN bisher nicht aufgetreten.
+- Gerätename ws154-s3, Firmware-Image auf dem Server firmware/ws154.bin.
+- Aktivierungswort „Hey Buddy“ (wn10_en_heybuddy, Schwelle des Modells), vom Nutzer am 2026-12-30
+  zum Ausprobieren gewählt, weil „Computer“ hier schlecht reagierte. Das LAFVIN-Kit behält
+  „Computer“ (Wunsch des Nutzers). Einstellbar je Board: CONFIG_WAKE_WORD_MODEL/_TEXT/_THRESHOLD_PCT.
+  Das Modell liegt in der Partition „model“, die das Update über WLAN nicht erneuert: Wortwechsel nur per USB.
+
 ## Architektur [Vorschlag]
 ```
 ESP32-S3  <-- WebSocket im LAN -->  Server  -->  Sprachmodell
@@ -93,7 +117,7 @@ Eine Etappe nach der anderen. Erst weitergehen, wenn der Nutzer den Test am Ger�
 4. ✅ **Gespräch** (am Gerät bestätigt am 2026-12-25): Taste halten, sprechen, loslassen, Antwort hören. Noch kein Aktivierungswort.
 5. ✅ **Anzeige** (am Gerät bestätigt am 2026-12-25): Zustände bereit, hört zu, denkt, spricht und Fehler.
 6. ✅ **Alltag** (am Gerät bestätigt am 2026-12-25): Einrichtung ohne neues Flashen, Lautstärke über UP/DOWN, Server startet automatisch. Vorgezogen aus Etappe 8: Aktivierungswort „Computer“ mit ESP-SR (vom Nutzer gewünscht am 2026-12-25, Lizenz akzeptiert, siehe docs/abhaengigkeiten.md). Am Gerät: Lautstärke 70 ohne Flimmern, „Computer“ wird mit einem Mikrofon und Schwelle 0,55 zuverlässig erkannt, Frage endet nach 0,5 s Stille. Einrichtung ohne Flashen über eigenes WLAN und Webseite (UP+DOWN 3 s), am Gerät bestätigt. Echounterdrückung mit der Referenz am ES7210 (TDM, Kanal 0 Mikrofon, Kanal 1 Lautsprecher): „Computer“ unterbricht die Antwort, am Gerät bestätigt, Ton bleibt unverändert.
-7. ✅ **Hausautomation** (am Gerät bestätigt am 2026-12-25: Licht, Musik, Warteschlange, Playlists über eine Erlaubnisliste in server/ha_allow.json, Vorlage ha_allow.example.json): Der Assistent steuert Home Assistant, auch Musik über Music Assistant (vom Nutzer ausdrücklich gewünscht, entschieden am 2026-12-25). Details siehe Abschnitt „Home Assistant“. Musik absenken (am Gerät bestätigt am 2026-12-25): Bei audio_start senkt der Server laufende Player auf DUCK_FACTOR (0,2) und stellt sie nach der Antwort zurück. Ein Lautstärkebefehl während der Absenkung wird erst danach wirksam, Status und relative Änderungen gehen vom Wert vor dem Absenken aus. Nach dem Aktivierungswort nimmt das Gerät höchstens 12 s auf, eine Pause zählt erst nach 0,4 s Sprache.
+7. ✅ **Hausautomation** (am Gerät bestätigt am 2026-12-25: Licht, Musik, Warteschlange, Playlists über eine Erlaubnisliste in server/ha_allow.json, Vorlage ha_allow.example.json): Der Assistent steuert Home Assistant, auch Musik über Music Assistant (vom Nutzer ausdrücklich gewünscht, entschieden am 2026-12-25). Details siehe Abschnitt „Home Assistant“. Musik absenken (am Gerät bestätigt am 2026-12-25, seit 2026-12-30 auf Wunsch des Nutzers standardmäßig aus, einschalten mit DUCK_FACTOR=0.2): Bei audio_start senkt der Server laufende Player auf DUCK_FACTOR (0,2) und stellt sie nach der Antwort zurück. Ein Lautstärkebefehl während der Absenkung wird erst danach wirksam, Status und relative Änderungen gehen vom Wert vor dem Absenken aus. Nach dem Aktivierungswort nimmt das Gerät höchstens 12 s auf, eine Pause zählt erst nach 0,4 s Sprache.
 8. ✅ **Optional:** Updates über WLAN (am Gerät bestätigt am 2026-12-25, mehrfach am Netzteil: Download, Neustart in die andere Partition, Bestätigung). Ablauf: `idf.py build`, dann `firmware/deploy_ota.sh <ssh-ziel>`; Geräte holen die neue Version beim nächsten Verbinden im Ruhezustand. Erreicht eine neue Firmware den Server nicht, startet nach dem nächsten Neustart die alte. Die Partitionstabelle (ota_0, ota_1, model) lässt sich nur über USB ändern. (Aktivierungswort und Unterbrechen sind in Etappe 6 vorgezogen.)
 
 ## Home Assistant

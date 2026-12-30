@@ -10,6 +10,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "led_strip.h"
+#include <math.h>
+#include <string.h>
 
 static const char *TAG = "audio";
 static void set_volume_curve(void);
@@ -23,6 +25,10 @@ static void set_volume_curve(void);
 static esp_codec_dev_handle_t s_out;
 static esp_codec_dev_handle_t s_in;
 
+_Static_assert(BOARD_ADC_CH_MIC < BOARD_ADC_CH_REF, "audio_read liefert die Kanäle in aufsteigender Reihenfolge");
+#define IN_MASK (ESP_CODEC_DEV_MAKE_CHANNEL_MASK(BOARD_ADC_CH_MIC) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(BOARD_ADC_CH_REF))
+
+#if BOARD_HAS_RGB_LED
 // Die WS2812 an GPIO 48 einmal ausschalten. Läuft, bevor der Codec Ton liefert,
 // damit das kurze Umschalten des Verstärkers nicht zu hören ist.
 static void rgb_led_off(void)
@@ -46,6 +52,9 @@ static void rgb_led_off(void)
     vTaskDelay(pdMS_TO_TICKS(5));
     led_strip_del(strip);
 }
+#else
+static void rgb_led_off(void) {}
+#endif
 
 static esp_err_t pa_init(void)
 {
@@ -77,9 +86,9 @@ static esp_err_t i2s_init(i2s_chan_handle_t *tx, i2s_chan_handle_t *rx)
     };
     ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(*tx, &std), TAG, "I2S TX");
 
-    // Aufnahme im TDM-Modus: Der ES7210 liefert 4 Kanäle, Kanal 0 ist das Mikrofon,
-    // Kanal 1 das Lautsprechersignal als Referenz für die Echounterdrückung
-    // (Belegung wie in der Firmware von LAFVIN). esp_codec_dev stellt Takt und Slots beim Öffnen passend ein.
+    // Aufnahme im TDM-Modus: Der ES7210 liefert 4 Kanäle, davon nutzen wir das Mikrofon und
+    // das Lautsprechersignal als Referenz für die Echounterdrückung (Kanäle in board.h).
+    // esp_codec_dev stellt Takt und Slots beim Öffnen passend ein.
     i2s_tdm_config_t tdm = {
         .clk_cfg = I2S_TDM_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE),
         .slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO,
@@ -95,6 +104,53 @@ static esp_err_t i2s_init(i2s_chan_handle_t *tx, i2s_chan_handle_t *rx)
     ESP_RETURN_ON_ERROR(i2s_channel_init_tdm_mode(*rx, &tdm), TAG, "I2S RX");
     return ESP_OK;
 }
+
+#if CONFIG_AUDIO_CHANNEL_PROBE
+// Pegel aller vier Aufnahmekanäle erst in Stille, dann bei einem Ton aus dem Lautsprecher.
+// Mikrofone hören beides leise, der Referenzkanal nur den Ton und den deutlich lauter.
+static void probe_channels(const esp_codec_dev_sample_info_t *normal)
+{
+    esp_codec_dev_close(s_in);
+    esp_codec_dev_sample_info_t all = *normal;
+    all.channel_mask = 0x0F;
+    if (esp_codec_dev_open(s_in, &all) != ESP_CODEC_DEV_OK) {
+        ESP_LOGE(TAG, "Kanaltest: öffnen fehlgeschlagen");
+        esp_codec_dev_open(s_in, (esp_codec_dev_sample_info_t *)normal);
+        return;
+    }
+    esp_codec_dev_set_out_vol(s_out, 40);
+    enum { N = 320 };
+    static int16_t out[N * AUDIO_CHANNELS], in[N * 4];
+    for (int phase = 0; phase < 2; phase++) {
+        double sum[4] = {0};
+        int count = 0;
+        for (int chunk = 0; chunk < 40; chunk++) {        // je 0,8 s
+            for (int i = 0; i < N; i++) {
+                int16_t v = phase ? (int16_t)(6000 * sinf(2 * (float)M_PI * 1000 * (chunk * N + i) / AUDIO_SAMPLE_RATE)) : 0;
+                out[2 * i] = out[2 * i + 1] = v;
+            }
+            esp_codec_dev_write(s_out, out, sizeof(out));
+            esp_codec_dev_read(s_in, in, sizeof(in));
+            if (chunk < 15) {
+                continue;                                  // Einschwingen nach dem Öffnen
+            }
+            for (int i = 0; i < N; i++) {
+                for (int c = 0; c < 4; c++) {
+                    sum[c] += (double)in[4 * i + c] * in[4 * i + c];
+                }
+            }
+            count += N;
+        }
+        ESP_LOGI(TAG, "Kanaltest %s: K0 %.0f dBFS, K1 %.0f, K2 %.0f, K3 %.0f", phase ? "Ton   " : "Stille",
+                 10 * log10(sum[0] / count / 32768.0 / 32768.0 + 1e-12), 10 * log10(sum[1] / count / 32768.0 / 32768.0 + 1e-12),
+                 10 * log10(sum[2] / count / 32768.0 / 32768.0 + 1e-12), 10 * log10(sum[3] / count / 32768.0 / 32768.0 + 1e-12));
+    }
+    memset(out, 0, sizeof(out));
+    esp_codec_dev_write(s_out, out, sizeof(out));
+    esp_codec_dev_close(s_in);
+    esp_codec_dev_open(s_in, (esp_codec_dev_sample_info_t *)normal);
+}
+#endif
 
 esp_err_t audio_init(i2c_master_bus_handle_t i2c_bus)
 {
@@ -157,16 +213,19 @@ esp_err_t audio_init(i2c_master_bus_handle_t i2c_bus)
     esp_codec_dev_sample_info_t in_fs = {
         .sample_rate = AUDIO_SAMPLE_RATE,
         .channel = 4,
-        .channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1),
+        .channel_mask = IN_MASK,
         .bits_per_sample = 16,
     };
     ESP_RETURN_ON_FALSE(esp_codec_dev_open(s_in, &in_fs) == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "ES7210 öffnen");
     set_volume_curve();   // erst nach dem Öffnen möglich
-    // Verstärkung nur für das Mikrofon, die Referenz bleibt auf dem Standardwert
-    esp_codec_dev_set_in_channel_gain(s_in, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), MIC_GAIN_DB);
 
-    // Verstärker einmal einschalten und anlassen (siehe board.h zur LED)
+    // Verstärker einmal einschalten und anlassen (siehe board_lafvin.h zur LED)
     gpio_set_level(BOARD_PA_EN, BOARD_PA_ON);
+#if CONFIG_AUDIO_CHANNEL_PROBE
+    probe_channels(&in_fs);
+#endif
+    // Verstärkung nur für das Mikrofon, die Referenz bleibt auf dem Standardwert
+    esp_codec_dev_set_in_channel_gain(s_in, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(BOARD_ADC_CH_MIC), MIC_GAIN_DB);
     ESP_LOGI(TAG, "Audio bereit: %d Hz, 16 Bit, Aufnahme Mikrofon + Referenz, Mikrofonverstärkung %.0f dB",
              AUDIO_SAMPLE_RATE, MIC_GAIN_DB);
     return ESP_OK;

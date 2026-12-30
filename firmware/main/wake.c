@@ -17,7 +17,8 @@ static const char *TAG = "wake";
 #define NO_SPEECH_MS   4000     // so lange nach dem Aktivierungswort auf den Anfang warten
 #define MIN_SPEECH_MS  400      // so viel Sprache insgesamt, bevor eine Pause die Frage beendet
 #define MAX_LISTEN_MS  12000    // spätestens dann abschicken (z. B. wenn Musik die Pause überdeckt)
-#define WAKE_THRESHOLD 0.55f    // Erkennungsschwelle (Modell: 0,65); kleiner = empfindlicher, öfter Fehlalarm
+// Erkennungsschwelle (Computer: Modell 0,65, wir 0,55); kleiner = empfindlicher, öfter Fehlalarm
+#define WAKE_THRESHOLD (CONFIG_WAKE_THRESHOLD_PCT / 100.0f)
 
 static const esp_afe_sr_iface_t *s_afe;
 static esp_afe_sr_data_t *s_data;
@@ -63,9 +64,9 @@ esp_err_t wake_init(void)
         ESP_LOGE(TAG, "Keine Modelle in der Partition 'model'");
         return ESP_FAIL;
     }
-    char *wn = esp_srmodel_filter(models, ESP_WN_PREFIX, "computer");
+    char *wn = esp_srmodel_filter(models, ESP_WN_PREFIX, CONFIG_WAKE_WORD_MODEL);
     if (!wn) {
-        ESP_LOGE(TAG, "Modell für 'Computer' fehlt");
+        ESP_LOGE(TAG, "Modell für '%s' fehlt", CONFIG_WAKE_WORD_MODEL);
         return ESP_FAIL;
     }
     // "MR": ein Mikrofon und die Lautsprecher-Referenz. Mit der Echounterdrückung (AEC)
@@ -99,7 +100,7 @@ esp_err_t wake_init(void)
         ESP_LOGE(TAG, "Unerwartete Kanalzahl %d", ch);
         return ESP_FAIL;
     }
-    if (s_afe->set_wakenet_threshold(s_data, 1, WAKE_THRESHOLD) != 1) {
+    if (WAKE_THRESHOLD > 0 && s_afe->set_wakenet_threshold(s_data, 1, WAKE_THRESHOLD) != 1) {
         ESP_LOGW(TAG, "Schwelle nicht gesetzt");
     }
     s_feed_buf = heap_caps_malloc(s_feed_frames * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM);
