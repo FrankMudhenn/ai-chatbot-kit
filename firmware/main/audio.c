@@ -152,6 +152,41 @@ static void probe_channels(const esp_codec_dev_sample_info_t *normal)
 }
 #endif
 
+// ES7210 anlegen und öffnen (alle vier Eingänge, ab drei schaltet der Treiber auf TDM).
+// Bei einem Fehler wird alles wieder freigegeben, damit ein neuer Versuch sauber beginnt.
+static esp_err_t open_input(i2c_master_bus_handle_t i2c_bus, const audio_codec_data_if_t *data_if,
+                            esp_codec_dev_sample_info_t *in_fs)
+{
+    audio_codec_i2c_cfg_t in_i2c = {.port = 0, .addr = ES7210_ADDR_8BIT, .bus_handle = i2c_bus};
+    const audio_codec_ctrl_if_t *in_ctrl = audio_codec_new_i2c_ctrl(&in_i2c);
+    if (!in_ctrl) {
+        return ESP_FAIL;
+    }
+    es7210_codec_cfg_t es7210 = {
+        .ctrl_if = in_ctrl,
+        .mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2 | ES7210_SEL_MIC3 | ES7210_SEL_MIC4,
+    };
+    const audio_codec_if_t *in_codec = es7210_codec_new(&es7210);
+    if (in_codec) {
+        esp_codec_dev_cfg_t in_cfg = {
+            .dev_type = ESP_CODEC_DEV_TYPE_IN,
+            .codec_if = in_codec,
+            .data_if = data_if,
+        };
+        s_in = esp_codec_dev_new(&in_cfg);
+        if (s_in && esp_codec_dev_open(s_in, in_fs) == ESP_CODEC_DEV_OK) {
+            return ESP_OK;
+        }
+        if (s_in) {
+            esp_codec_dev_delete(s_in);
+            s_in = NULL;
+        }
+        audio_codec_delete_codec_if(in_codec);
+    }
+    audio_codec_delete_ctrl_if(in_ctrl);
+    return ESP_FAIL;
+}
+
 esp_err_t audio_init(i2c_master_bus_handle_t i2c_bus)
 {
     rgb_led_off();
@@ -187,36 +222,30 @@ esp_err_t audio_init(i2c_master_bus_handle_t i2c_bus)
     };
     s_out = esp_codec_dev_new(&out_cfg);
 
-    // Aufnahme: ES7210 mit allen vier Eingängen (ab drei schaltet der Treiber auf TDM).
-    audio_codec_i2c_cfg_t in_i2c = {.port = 0, .addr = ES7210_ADDR_8BIT, .bus_handle = i2c_bus};
-    const audio_codec_ctrl_if_t *in_ctrl = audio_codec_new_i2c_ctrl(&in_i2c);
-    es7210_codec_cfg_t es7210 = {
-        .ctrl_if = in_ctrl,
-        .mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2 | ES7210_SEL_MIC3 | ES7210_SEL_MIC4,
-    };
-    const audio_codec_if_t *in_codec = es7210_codec_new(&es7210);
-    ESP_RETURN_ON_FALSE(in_ctrl && in_codec, ESP_FAIL, TAG, "ES7210 nicht erreichbar");
-    esp_codec_dev_cfg_t in_cfg = {
-        .dev_type = ESP_CODEC_DEV_TYPE_IN,
-        .codec_if = in_codec,
-        .data_if = data_if,
-    };
-    s_in = esp_codec_dev_new(&in_cfg);
-    ESP_RETURN_ON_FALSE(s_out && s_in, ESP_FAIL, TAG, "Codec-Geräte");
-
     esp_codec_dev_sample_info_t fs = {
         .sample_rate = AUDIO_SAMPLE_RATE,
         .channel = AUDIO_CHANNELS,
         .bits_per_sample = 16,
     };
-    ESP_RETURN_ON_FALSE(esp_codec_dev_open(s_out, &fs) == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "ES8311 öffnen");
+    ESP_RETURN_ON_FALSE(s_out && esp_codec_dev_open(s_out, &fs) == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "ES8311 öffnen");
+
+    // Aufnahme: ES7210. Er antwortet nach einem Neustart manchmal nicht auf Anhieb
+    // (Waveshare 1.54, ohne Stromunterbrechung), deshalb mehrere Versuche.
     esp_codec_dev_sample_info_t in_fs = {
         .sample_rate = AUDIO_SAMPLE_RATE,
         .channel = 4,
         .channel_mask = IN_MASK,
         .bits_per_sample = 16,
     };
-    ESP_RETURN_ON_FALSE(esp_codec_dev_open(s_in, &in_fs) == ESP_CODEC_DEV_OK, ESP_FAIL, TAG, "ES7210 öffnen");
+    esp_err_t in_err = ESP_FAIL;
+    for (int attempt = 1; attempt <= 5 && in_err != ESP_OK; attempt++) {
+        if (attempt > 1) {
+            ESP_LOGW(TAG, "ES7210 antwortet nicht, Versuch %d", attempt);
+            vTaskDelay(pdMS_TO_TICKS(200));
+        }
+        in_err = open_input(i2c_bus, data_if, &in_fs);
+    }
+    ESP_RETURN_ON_ERROR(in_err, TAG, "ES7210 öffnen");
     set_volume_curve();   // erst nach dem Öffnen möglich
 
     // Verstärker einmal einschalten und anlassen (siehe board_lafvin.h zur LED)

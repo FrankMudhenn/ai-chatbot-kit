@@ -320,8 +320,10 @@ void app_main(void)
 
     i2c_master_bus_handle_t i2c_bus = i2c_init();
     if (audio_init(i2c_bus) != ESP_OK) {
+        // Nicht stehen bleiben: Der Fehler war bisher vorübergehend, ein Neustart hilft meist
         ui_set_mode(UI_ERROR, "AUDIO");
-        return;
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        esp_restart();
     }
     if (BOARD_HAS_TOUCH && touch_init(i2c_bus) != ESP_OK) {
         ESP_LOGW(TAG, "Touch nicht verfügbar");
